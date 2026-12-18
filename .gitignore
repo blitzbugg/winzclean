@@ -1,0 +1,25 @@
+# Build artifacts
+*.exe
+*.exe~
+*.test
+*.out
+/dist/
+/bin/
+
+# Profiling artifacts
+*.prof
+*.pprof
+coverage.out
+
+# Editor configuration
+.vscode/
+.idea/
+
+# Windows artifacts
+Thumbs.db
+Desktop.ini
+
+# Environment variables
+.env
+.env.*
+!.env.example
