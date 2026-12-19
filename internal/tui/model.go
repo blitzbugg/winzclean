@@ -23,21 +23,23 @@ type drivesLoadedMsg struct {
 }
 
 type model struct {
-	screen      screen
-	drives      []windows.Drive
-	cursor      int
-	offset      int
-	width       int
-	height      int
-	loading     bool
-	err         error
-	selected    *windows.Drive
-	spinner     spinner.Model
-	scanID      uint64
-	scanStarted time.Time
-	scanWorkers int
-	scanCancel  context.CancelFunc
-	scanResult  *scanner.Result
+	screen         screen
+	drives         []windows.Drive
+	cursor         int
+	offset         int
+	width          int
+	height         int
+	loading        bool
+	err            error
+	selected       *windows.Drive
+	spinner        spinner.Model
+	scanID         uint64
+	scanStarted    time.Time
+	scanWorkers    int
+	scanCancel     context.CancelFunc
+	scanResult     *scanner.Result
+	explorerCursor int
+	explorerOffset int
 }
 
 func newModel() model {

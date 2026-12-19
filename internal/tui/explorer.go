@@ -1,0 +1,529 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/blitzbugg/winzclean/internal/scanner"
+	"github.com/charmbracelet/bubbles/key"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+func (m model) explorerVisibleRows() int {
+	width := max(1, m.width-4)
+
+	reserved := 14
+
+	if m.scanResult != nil {
+		summary := m.renderExplorerSummary(width)
+
+		reserved += max(
+			0,
+			lipgloss.Height(summary)-1,
+		)
+	}
+
+	return max(1, m.height-reserved)
+}
+
+func (m *model) adjustExplorerOffset() {
+	if m.scanResult == nil ||
+		len(m.scanResult.Entries) == 0 {
+
+		m.explorerCursor = 0
+		m.explorerOffset = 0
+		return
+	}
+
+	count := len(m.scanResult.Entries)
+	rows := min(m.explorerVisibleRows(), count)
+
+	m.explorerCursor = max(
+		0,
+		min(m.explorerCursor, count-1),
+	)
+
+	maxOffset := max(0, count-rows)
+
+	m.explorerOffset = max(
+		0,
+		min(m.explorerOffset, maxOffset),
+	)
+
+	if m.explorerCursor < m.explorerOffset {
+		m.explorerOffset = m.explorerCursor
+	}
+
+	if m.explorerCursor >= m.explorerOffset+rows {
+		m.explorerOffset =
+			m.explorerCursor - rows + 1
+	}
+
+	m.explorerOffset = max(
+		0,
+		min(m.explorerOffset, maxOffset),
+	)
+}
+
+func (m model) updateExplorer(
+	msg tea.KeyMsg,
+) (tea.Model, tea.Cmd) {
+
+	if m.scanResult == nil {
+		return m, nil
+	}
+
+	count := len(m.scanResult.Entries)
+	last := max(0, count-1)
+	page := m.explorerVisibleRows()
+
+	switch {
+
+	case key.Matches(msg, keys.Back):
+		m.screen = screenDrives
+		m.scanResult = nil
+		m.selected = nil
+		m.err = nil
+
+		return m, nil
+
+	case key.Matches(msg, keys.Refresh):
+		return m.startScan()
+
+	case key.Matches(msg, keys.Up):
+		m.explorerCursor--
+
+	case key.Matches(msg, keys.Down):
+		m.explorerCursor++
+
+	case msg.Type == tea.KeyHome ||
+		key.Matches(msg, keys.Home):
+
+		m.explorerCursor = 0
+
+	case msg.Type == tea.KeyEnd ||
+		key.Matches(msg, keys.End):
+
+		m.explorerCursor = last
+
+	case msg.Type == tea.KeyPgUp ||
+		key.Matches(msg, keys.PageUp):
+
+		m.explorerCursor -= page
+
+	case msg.Type == tea.KeyPgDown ||
+		key.Matches(msg, keys.PageDown):
+
+		m.explorerCursor += page
+	}
+
+	m.explorerCursor = max(
+		0,
+		min(m.explorerCursor, last),
+	)
+
+	m.adjustExplorerOffset()
+
+	return m, nil
+}
+
+func (m model) renderExplorerSummary(
+	width int,
+) string {
+	result := m.scanResult
+
+	size := fmt.Sprintf(
+		"Logical: %s",
+		formatBytes(result.TotalBytes),
+	)
+
+	files := fmt.Sprintf(
+		"Files: %d",
+		result.TotalFiles,
+	)
+
+	dirs := fmt.Sprintf(
+		"Dirs: %d",
+		result.TotalDirs,
+	)
+
+	summary := strings.Join(
+		[]string{size, files, dirs},
+		"  |  ",
+	)
+
+	if lipgloss.Width(summary) > width {
+		return strings.Join(
+			[]string{size, files, dirs},
+			"\n",
+		)
+	}
+
+	return textStyle.Render(summary)
+}
+
+func (m model) renderEntryList(width int) string {
+	entries := m.scanResult.Entries
+
+	if len(entries) == 0 {
+		return mutedStyle.Render(
+			"No entries found.",
+		)
+	}
+
+	sizeWidth := 12
+	percentWidth := 7
+	barWidth := 0
+
+	if width >= 60 {
+		barWidth = min(20, width/4)
+	}
+
+	nameWidth := width -
+		sizeWidth -
+		percentWidth -
+		4
+
+	if barWidth > 0 {
+		nameWidth -= barWidth + 1
+	}
+
+	nameWidth = max(1, nameWidth)
+
+	var b strings.Builder
+
+	header := padRight("NAME", nameWidth) +
+		"  " +
+		padLeft("SIZE", sizeWidth) +
+		"  " +
+		padLeft("SHARE", percentWidth)
+
+	if barWidth > 0 {
+		header += " " + "USAGE"
+	}
+
+	b.WriteString(
+		explorerHeadingStyle.Render(header),
+	)
+
+	b.WriteString("\n")
+
+	end := min(
+		len(entries),
+		m.explorerOffset+m.explorerVisibleRows(),
+	)
+
+	for i := m.explorerOffset; i < end; i++ {
+		b.WriteString(
+			m.renderEntryRow(
+				entries[i],
+				i == m.explorerCursor,
+				nameWidth,
+				sizeWidth,
+				percentWidth,
+				barWidth,
+			),
+		)
+
+		if i < end-1 {
+			b.WriteString("\n")
+		}
+	}
+
+	return b.String()
+}
+
+func (m model) renderEntryRow(
+	entry scanner.Entry,
+	selected bool,
+	nameWidth int,
+	sizeWidth int,
+	percentWidth int,
+	barWidth int,
+) string {
+
+	prefix := "  "
+
+	if selected {
+		prefix = "❯ "
+	}
+
+	name := entry.Name
+
+	if entry.IsDir {
+		name += "\\"
+	}
+
+	name = padRight(
+		prefix+name,
+		nameWidth,
+	)
+
+	percent := m.entryPercentage(entry)
+
+	size := padLeft(
+		formatBytes(entry.Size),
+		sizeWidth,
+	)
+
+	share := padLeft(
+		fmt.Sprintf("%.1f%%", percent),
+		percentWidth,
+	)
+
+	row := name + "  " + size + "  " + share
+
+	if selected {
+		row = explorerSelectedStyle.Render(row)
+	} else {
+		row = textStyle.Render(row)
+	}
+
+	if barWidth > 0 {
+		row += " " + explorerUsageBar(
+			percent,
+			barWidth,
+		)
+	}
+
+	return row
+}
+
+func (m model) renderEntryDetails(width int) string {
+	entries := m.scanResult.Entries
+
+	if len(entries) == 0 {
+		return ""
+	}
+
+	entry := entries[m.explorerCursor]
+	innerWidth := max(1, width-4)
+
+	entryType := "File"
+
+	if entry.IsDir {
+		entryType = "Directory"
+	}
+
+	percent := m.entryPercentage(entry)
+
+	lines := []string{
+		explorerHeadingStyle.Render("ENTRY DETAILS"),
+		"",
+		accentStyle.Render(
+			truncateText(entry.Name, innerWidth),
+		),
+		mutedStyle.Render(entryType),
+		"",
+		mutedStyle.Render("Logical size"),
+		titleStyle.Render(formatBytes(entry.Size)),
+		"",
+		mutedStyle.Render("Share of scanned size"),
+		explorerUsageBar(percent, innerWidth),
+		fmt.Sprintf("%.2f%%", percent),
+	}
+
+	if entry.IsDir {
+		lines = append(
+			lines,
+			"",
+			mutedStyle.Render("Files"),
+			fmt.Sprintf("%d", entry.Files),
+			mutedStyle.Render("Directories (incl. self)"),
+			fmt.Sprintf("%d", entry.Dirs),
+		)
+	}
+
+	lines = append(
+		lines,
+		"",
+		mutedStyle.Render("Full path"),
+		truncateText(entry.Path, innerWidth),
+	)
+
+	return explorerPanelStyle.
+		Width(innerWidth).
+		Render(strings.Join(lines, "\n"))
+}
+
+func (m model) entryPercentage(
+	entry scanner.Entry,
+) float64 {
+
+	if m.scanResult == nil ||
+		m.scanResult.TotalBytes == 0 {
+		return 0
+	}
+
+	return float64(entry.Size) /
+		float64(m.scanResult.TotalBytes) * 100
+}
+
+func (m model) renderExplorerPosition() string {
+	count := len(m.scanResult.Entries)
+
+	if count == 0 {
+		return mutedStyle.Render("0 entries")
+	}
+
+	start := m.explorerOffset + 1
+
+	end := min(
+		count,
+		m.explorerOffset+m.explorerVisibleRows(),
+	)
+
+	return mutedStyle.Render(
+		fmt.Sprintf(
+			"Entry %d of %d | Showing %d-%d",
+			m.explorerCursor+1,
+			count,
+			start,
+			end,
+		),
+	)
+}
+
+func explorerUsageBar(
+	percent float64,
+	width int,
+) string {
+
+	width = max(1, width)
+	percent = max(0, min(100, percent))
+
+	filled := int(
+		percent / 100 * float64(width),
+	)
+
+	if percent > 0 && filled == 0 {
+		filled = 1
+	}
+
+	return explorerBarStyle.Render(
+		strings.Repeat("█", filled),
+	) + explorerEmptyBarStyle.Render(
+		strings.Repeat("░", width-filled),
+	)
+}
+
+func truncateText(value string, width int) string {
+	width = max(0, width)
+
+	if lipgloss.Width(value) <= width {
+		return value
+	}
+
+	if width == 0 {
+		return ""
+	}
+
+	if width == 1 {
+		return "…"
+	}
+
+	var b strings.Builder
+	used := 0
+
+	for _, r := range value {
+		runeWidth := lipgloss.Width(string(r))
+
+		if used+runeWidth > width-1 {
+			break
+		}
+
+		b.WriteRune(r)
+		used += runeWidth
+	}
+
+	return b.String() + "…"
+}
+
+func padRight(value string, width int) string {
+	value = truncateText(value, width)
+
+	return value + strings.Repeat(
+		" ",
+		max(0, width-lipgloss.Width(value)),
+	)
+}
+
+func padLeft(value string, width int) string {
+	value = truncateText(value, width)
+
+	return strings.Repeat(
+		" ",
+		max(0, width-lipgloss.Width(value)),
+	) + value
+}
+
+func (m model) viewExplorer() string {
+	result := m.scanResult
+
+	if result == nil {
+		return warningStyle.Render("No scan results available.")
+	}
+
+	width := max(1, m.width-4)
+
+	header := lipgloss.JoinVertical(
+		lipgloss.Left,
+		titleStyle.Render("WINZCLEAN")+"  "+
+			mutedStyle.Render("v0.1.0-dev"),
+		"",
+		accentStyle.Render("Storage Explorer")+"  "+
+			successStyle.Render(result.Duration.String()),
+		truncateText(result.Path, width),
+		"",
+		m.renderExplorerSummary(width),
+		"",
+	)
+
+	var body string
+
+	if width >= 100 && m.height >= 28 {
+		detailsWidth := 30
+		listWidth := width - detailsWidth - 1
+
+		body = lipgloss.JoinHorizontal(
+			lipgloss.Top,
+			m.renderEntryList(listWidth),
+			" ",
+			m.renderEntryDetails(detailsWidth),
+		)
+	} else {
+		body = m.renderEntryList(width)
+	}
+
+	status := successStyle.Render("Scan completed")
+
+	if !result.Complete {
+		status = warningStyle.Render(
+			fmt.Sprintf(
+				"Partial scan | %d skipped",
+				result.Skipped,
+			),
+		)
+	}
+
+	footer := lipgloss.JoinVertical(
+		lipgloss.Left,
+		"",
+		status,
+		m.renderExplorerPosition(),
+		footerStyle.Render(
+			truncateText(
+				"↑/↓ Navigate  Home/End  PgUp/PgDn  Esc Back  r Rescan  q Quit",
+				width,
+			),
+		),
+	)
+
+	return lipgloss.JoinVertical(
+		lipgloss.Left,
+		header,
+		body,
+		footer,
+	)
+}

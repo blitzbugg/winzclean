@@ -13,6 +13,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.adjustOffset()
+		m.adjustExplorerOffset()
 
 	case drivesLoadedMsg:
 		m.loading = false
@@ -36,6 +37,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		m.scanResult = msg.result
 		m.screen = screenExplorer
+		m.explorerCursor = 0
+		m.explorerOffset = 0
+
+		m.adjustExplorerOffset()
 
 	case scanTickMsg:
 		if msg.id == m.scanID &&
@@ -75,16 +80,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 
 		case screenExplorer:
-			switch {
-			case key.Matches(msg, keys.Back):
-				m.screen = screenDrives
-				m.scanResult = nil
-				m.selected = nil
-				m.err = nil
-
-			case key.Matches(msg, keys.Refresh):
-				return m.startScan()
-			}
+			return m.updateExplorer(msg)
 		}
 	}
 

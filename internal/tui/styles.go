@@ -51,3 +51,25 @@ var (
 			Foreground(colorMuted).
 			MarginTop(1)
 )
+
+var (
+	explorerSelectedStyle = lipgloss.NewStyle().
+				Foreground(colorText).
+				Background(colorSelect).
+				Bold(true)
+
+	explorerHeadingStyle = lipgloss.NewStyle().
+				Foreground(colorMuted).
+				Bold(true)
+
+	explorerPanelStyle = lipgloss.NewStyle().
+				Border(lipgloss.RoundedBorder()).
+				BorderForeground(colorBorder).
+				Padding(0, 1)
+
+	explorerBarStyle = lipgloss.NewStyle().
+				Foreground(colorAccent)
+
+	explorerEmptyBarStyle = lipgloss.NewStyle().
+				Foreground(colorBorder)
+)

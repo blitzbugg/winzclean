@@ -71,6 +71,8 @@ func (m model) startScan() (tea.Model, tea.Cmd) {
 	m.scanStarted = time.Now()
 	m.scanWorkers = defaultWorkers()
 	m.scanResult = nil
+	m.explorerCursor = 0
+	m.explorerOffset = 0
 	m.err = nil
 	m.screen = screenScanning
 
