@@ -1,0 +1,105 @@
+package tui
+
+import (
+	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/bubbles/spinner"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		m.adjustOffset()
+
+	case drivesLoadedMsg:
+		m.loading = false
+		m.err = msg.err
+		m.drives = msg.drives
+		m.cursor = 0
+		m.offset = 0
+
+	case spinner.TickMsg:
+		if m.loading {
+			var cmd tea.Cmd
+			m.spinner, cmd = m.spinner.Update(msg)
+			return m, cmd
+		}
+
+	case tea.KeyMsg:
+		if key.Matches(msg, keys.Quit) {
+			return m, tea.Quit
+		}
+
+		switch m.screen {
+		case screenDrives:
+			return m.updateDrives(msg)
+
+		case screenScanning:
+			if key.Matches(msg, keys.Back) {
+				m.screen = screenDrives
+				m.selected = nil
+			}
+		}
+	}
+
+	return m, nil
+}
+
+func (m model) updateDrives(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch {
+
+	case key.Matches(msg, keys.Refresh):
+		if m.loading {
+			return m, nil
+		}
+
+		m.loading = true
+		m.err = nil
+
+		return m, tea.Batch(
+			loadDrives,
+			m.spinner.Tick,
+		)
+
+	case key.Matches(msg, keys.Up):
+		if m.cursor > 0 {
+			m.cursor--
+		}
+
+	case key.Matches(msg, keys.Down):
+		if m.cursor < len(m.drives)-1 {
+			m.cursor++
+		}
+
+	case key.Matches(msg, keys.Enter):
+		if !m.loading && len(m.drives) > 0 {
+			drive := m.drives[m.cursor]
+			m.selected = &drive
+			m.screen = screenScanning
+		}
+	}
+
+	m.adjustOffset()
+
+	return m, nil
+}
+
+func (m *model) adjustOffset() {
+	rows := m.visibleRows()
+
+	if m.cursor < m.offset {
+		m.offset = m.cursor
+	}
+
+	if m.cursor >= m.offset+rows {
+		m.offset = m.cursor - rows + 1
+	}
+
+	m.offset = max(
+		0,
+		min(m.offset, len(m.drives)-rows),
+	)
+}
