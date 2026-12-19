@@ -6,6 +6,7 @@ import (
 
 	"github.com/blitzbugg/winzclean/internal/windows"
 	"github.com/charmbracelet/lipgloss"
+	"time"
 )
 
 func (m model) View() string {
@@ -25,6 +26,9 @@ func (m model) View() string {
 
 	case screenScanning:
 		content = m.viewScanning()
+
+	case screenExplorer:
+		content = m.viewExplorer()
 
 	default:
 		content = "Unknown screen"
@@ -180,17 +184,83 @@ func (m model) viewScanning() string {
 		return "No drive selected."
 	}
 
-	return lipgloss.JoinVertical(
-		lipgloss.Left,
+	if m.err != nil {
+		return lipgloss.JoinVertical(
+			lipgloss.Left,
+			titleStyle.Render("WINZCLEAN"),
+			"",
+			errorStyle.Render("Scan failed"),
+			textStyle.Render(m.err.Error()),
+			"",
+			footerStyle.Render("Esc Back   q Quit"),
+		)
+	}
+
+	elapsed := time.Since(m.scanStarted)
+
+	content := lipgloss.JoinVertical(
+		lipgloss.Center,
+
 		titleStyle.Render("WINZCLEAN"),
+
 		"",
-		textStyle.Render("Selected drive: "+m.selected.Path),
-		"",
-		warningStyle.Render(
-			"Scanning integration coming next.",
+
+		textStyle.Render(
+			"Analysing "+m.selected.Path,
 		),
+
 		"",
-		footerStyle.Render("Esc Back   q Quit"),
+
+		m.spinner.View()+
+			accentStyle.Render(" Scanning filesystem..."),
+
+		"",
+
+		titleStyle.Render(
+			formatElapsed(elapsed),
+		),
+
+		mutedStyle.Render(
+			fmt.Sprintf(
+				"%d concurrent workers",
+				m.scanWorkers,
+			),
+		),
+
+		"",
+
+		successStyle.Render("Read-only operation"),
+
+		mutedStyle.Render(
+			"No files are being modified.",
+		),
+
+		"",
+
+		footerStyle.Render(
+			"Esc Cancel scan   q Quit",
+		),
+	)
+
+	return lipgloss.Place(
+		max(1, m.width-4),
+		max(1, m.height-2),
+		lipgloss.Center,
+		lipgloss.Center,
+		content,
+	)
+}
+
+func formatElapsed(d time.Duration) string {
+	minutes := int(d.Minutes())
+	seconds := int(d.Seconds()) % 60
+	tenths := int(d.Milliseconds()/100) % 10
+
+	return fmt.Sprintf(
+		"%02d:%02d.%d",
+		minutes,
+		seconds,
+		tenths,
 	)
 }
 
@@ -237,4 +307,103 @@ func formatBytes(size uint64) string {
 		float64(size)/float64(div),
 		"KMGTPE"[exp],
 	)
+}
+
+func (m model) viewExplorer() string {
+	result := m.scanResult
+
+	if result == nil {
+		return warningStyle.Render(
+			"No scan results available.",
+		)
+	}
+
+	var b strings.Builder
+
+	b.WriteString(titleStyle.Render("WINZCLEAN"))
+	b.WriteString("\n")
+
+	b.WriteString(
+		successStyle.Render("Scan completed"),
+	)
+	b.WriteString("\n\n")
+
+	b.WriteString(
+		textStyle.Render("Path: " + result.Path),
+	)
+	b.WriteString("\n")
+
+	b.WriteString(fmt.Sprintf(
+		"Logical size: %s\n",
+		formatBytes(result.TotalBytes),
+	))
+
+	b.WriteString(fmt.Sprintf(
+		"Files:        %d\n",
+		result.TotalFiles,
+	))
+
+	b.WriteString(fmt.Sprintf(
+		"Directories:  %d\n",
+		result.TotalDirs,
+	))
+
+	b.WriteString(fmt.Sprintf(
+		"Skipped:      %d\n",
+		result.Skipped,
+	))
+
+	b.WriteString(fmt.Sprintf(
+		"Duration:     %s\n",
+		result.Duration.Round(time.Millisecond),
+	))
+
+	b.WriteString("\n")
+
+	if !result.Complete {
+		b.WriteString(warningStyle.Render(
+			"Partial scan: some entries were skipped.",
+		))
+		b.WriteString("\n\n")
+	}
+
+	b.WriteString(accentStyle.Render(
+		"Largest entries",
+	))
+	b.WriteString("\n\n")
+
+	limit := min(
+		len(result.Entries),
+		10,
+		max(0, m.height-19),
+	)
+
+	for _, entry := range result.Entries[:limit] {
+		name := entry.Name
+
+		if entry.IsDir {
+			name += "\\"
+		}
+
+		line := fmt.Sprintf(
+			"%-28s %s",
+			name,
+			formatBytes(entry.Size),
+		)
+
+		b.WriteString(
+			lipgloss.NewStyle().
+				MaxWidth(max(1, m.width-4)).
+				Render(line),
+		)
+		b.WriteString("\n")
+	}
+
+	b.WriteString("\n")
+
+	b.WriteString(footerStyle.Render(
+		"Esc Back   r Rescan   q Quit",
+	))
+
+	return b.String()
 }

@@ -1,9 +1,12 @@
 package tui
 
 import (
+	"context"
+	"github.com/blitzbugg/winzclean/internal/scanner"
 	"github.com/blitzbugg/winzclean/internal/windows"
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
+	"time"
 )
 
 type screen uint8
@@ -20,16 +23,21 @@ type drivesLoadedMsg struct {
 }
 
 type model struct {
-	screen   screen
-	drives   []windows.Drive
-	cursor   int
-	offset   int
-	width    int
-	height   int
-	loading  bool
-	err      error
-	selected *windows.Drive
-	spinner  spinner.Model
+	screen      screen
+	drives      []windows.Drive
+	cursor      int
+	offset      int
+	width       int
+	height      int
+	loading     bool
+	err         error
+	selected    *windows.Drive
+	spinner     spinner.Model
+	scanID      uint64
+	scanStarted time.Time
+	scanWorkers int
+	scanCancel  context.CancelFunc
+	scanResult  *scanner.Result
 }
 
 func newModel() model {

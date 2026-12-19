@@ -21,26 +21,69 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cursor = 0
 		m.offset = 0
 
+	case scanFinishedMsg:
+		if msg.id != m.scanID ||
+			m.screen != screenScanning {
+			return m, nil
+		}
+
+		m.cancelScan()
+
+		if msg.err != nil {
+			m.err = msg.err
+			return m, nil
+		}
+
+		m.scanResult = msg.result
+		m.screen = screenExplorer
+
+	case scanTickMsg:
+		if msg.id == m.scanID &&
+			m.screen == screenScanning &&
+			m.err == nil {
+			return m, scanTick(m.scanID)
+		}
+
 	case spinner.TickMsg:
-		if m.loading {
+		if m.loading ||
+			(m.screen == screenScanning && m.err == nil) {
 			var cmd tea.Cmd
+
 			m.spinner, cmd = m.spinner.Update(msg)
+
 			return m, cmd
 		}
 
 	case tea.KeyMsg:
 		if key.Matches(msg, keys.Quit) {
+			m.cancelScan()
 			return m, tea.Quit
 		}
 
 		switch m.screen {
+
 		case screenDrives:
 			return m.updateDrives(msg)
 
 		case screenScanning:
 			if key.Matches(msg, keys.Back) {
+				m.cancelScan()
+				m.scanID++
 				m.screen = screenDrives
 				m.selected = nil
+				m.err = nil
+			}
+
+		case screenExplorer:
+			switch {
+			case key.Matches(msg, keys.Back):
+				m.screen = screenDrives
+				m.scanResult = nil
+				m.selected = nil
+				m.err = nil
+
+			case key.Matches(msg, keys.Refresh):
+				return m.startScan()
 			}
 		}
 	}
@@ -48,7 +91,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m model) updateDrives(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m model) updateDrives(
+	msg tea.KeyMsg,
+) (tea.Model, tea.Cmd) {
 	switch {
 
 	case key.Matches(msg, keys.Refresh):
@@ -75,10 +120,14 @@ func (m model) updateDrives(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 
 	case key.Matches(msg, keys.Enter):
-		if !m.loading && len(m.drives) > 0 {
+		if !m.loading &&
+			m.err == nil &&
+			len(m.drives) > 0 {
+
 			drive := m.drives[m.cursor]
 			m.selected = &drive
-			m.screen = screenScanning
+
+			return m.startScan()
 		}
 	}
 

@@ -1,0 +1,94 @@
+package tui
+
+import (
+	"context"
+	"runtime"
+	"time"
+
+	"github.com/blitzbugg/winzclean/internal/scanner"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+const scanTickInterval = 100 * time.Millisecond
+
+type scanFinishedMsg struct {
+	id     uint64
+	result *scanner.Result
+	err    error
+}
+
+type scanTickMsg struct {
+	id uint64
+}
+
+func defaultWorkers() int {
+	return min(runtime.NumCPU(), 16)
+}
+
+func runScan(
+	ctx context.Context,
+	id uint64,
+	path string,
+	workers int,
+) tea.Cmd {
+	return func() tea.Msg {
+		result, err := scanner.ScanWithWorkers(
+			ctx,
+			path,
+			workers,
+		)
+
+		return scanFinishedMsg{
+			id:     id,
+			result: result,
+			err:    err,
+		}
+	}
+}
+
+func scanTick(id uint64) tea.Cmd {
+	return tea.Tick(
+		scanTickInterval,
+		func(time.Time) tea.Msg {
+			return scanTickMsg{id: id}
+		},
+	)
+}
+
+func (m model) startScan() (tea.Model, tea.Cmd) {
+	if m.selected == nil {
+		return m, nil
+	}
+
+	m.cancelScan()
+
+	ctx, cancel := context.WithCancel(
+		context.Background(),
+	)
+
+	m.scanID++
+	m.scanCancel = cancel
+	m.scanStarted = time.Now()
+	m.scanWorkers = defaultWorkers()
+	m.scanResult = nil
+	m.err = nil
+	m.screen = screenScanning
+
+	return m, tea.Batch(
+		runScan(
+			ctx,
+			m.scanID,
+			m.selected.Path,
+			m.scanWorkers,
+		),
+		scanTick(m.scanID),
+		m.spinner.Tick,
+	)
+}
+
+func (m *model) cancelScan() {
+	if m.scanCancel != nil {
+		m.scanCancel()
+		m.scanCancel = nil
+	}
+}
