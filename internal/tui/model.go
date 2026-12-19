@@ -40,6 +40,11 @@ type model struct {
 	scanResult     *scanner.Result
 	explorerCursor int
 	explorerOffset int
+	currentPath    string
+	scanPath       string
+	history        []navigationFrame
+	scanCache      map[string]*scanner.Result
+	cacheHit       bool
 }
 
 func newModel() model {

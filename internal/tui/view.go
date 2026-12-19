@@ -206,7 +206,10 @@ func (m model) viewScanning() string {
 		"",
 
 		textStyle.Render(
-			"Analysing "+m.selected.Path,
+			truncateText(
+				"Analyzing "+m.scanPath,
+				max(1, m.width-8),
+			),
 		),
 
 		"",

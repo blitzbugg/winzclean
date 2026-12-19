@@ -25,12 +25,12 @@ var keys = keyMap{
 		key.WithHelp("↓/j", "down"),
 	),
 	Enter: key.NewBinding(
-		key.WithKeys("enter"),
-		key.WithHelp("enter", "select"),
+		key.WithKeys("enter", "right"),
+		key.WithHelp("enter/→", "open"),
 	),
 	Back: key.NewBinding(
 		key.WithKeys("esc", "backspace", "left"),
-		key.WithHelp("esc", "back"),
+		key.WithHelp("esc/←", "back"),
 	),
 	Refresh: key.NewBinding(
 		key.WithKeys("r"),

@@ -60,6 +60,20 @@ func (m model) startScan() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	m.history = nil
+	m.scanCache = make(map[string]*scanner.Result)
+	m.currentPath = ""
+	m.scanResult = nil
+	m.explorerCursor = 0
+	m.explorerOffset = 0
+
+	return m.startPathScan(m.selected.Path)
+}
+
+func (m model) startPathScan(
+	path string,
+) (tea.Model, tea.Cmd) {
+
 	m.cancelScan()
 
 	ctx, cancel := context.WithCancel(
@@ -70,9 +84,8 @@ func (m model) startScan() (tea.Model, tea.Cmd) {
 	m.scanCancel = cancel
 	m.scanStarted = time.Now()
 	m.scanWorkers = defaultWorkers()
-	m.scanResult = nil
-	m.explorerCursor = 0
-	m.explorerOffset = 0
+	m.scanPath = path
+	m.cacheHit = false
 	m.err = nil
 	m.screen = screenScanning
 
@@ -80,7 +93,7 @@ func (m model) startScan() (tea.Model, tea.Cmd) {
 		runScan(
 			ctx,
 			m.scanID,
-			m.selected.Path,
+			path,
 			m.scanWorkers,
 		),
 		scanTick(m.scanID),

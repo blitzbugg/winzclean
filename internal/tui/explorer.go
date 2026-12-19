@@ -81,15 +81,13 @@ func (m model) updateExplorer(
 	switch {
 
 	case key.Matches(msg, keys.Back):
-		m.screen = screenDrives
-		m.scanResult = nil
-		m.selected = nil
-		m.err = nil
-
-		return m, nil
+		return m.goBack()
 
 	case key.Matches(msg, keys.Refresh):
-		return m.startScan()
+		return m.refreshDirectory()
+
+	case key.Matches(msg, keys.Enter):
+		return m.openDirectory()
 
 	case key.Matches(msg, keys.Up):
 		m.explorerCursor--
@@ -467,13 +465,20 @@ func (m model) viewExplorer() string {
 
 	width := max(1, m.width-4)
 
+	scanStatus := successStyle.Render(
+		result.Duration.String(),
+	)
+
+	if m.cacheHit {
+		scanStatus = successStyle.Render("Cached")
+	}
+
 	header := lipgloss.JoinVertical(
 		lipgloss.Left,
 		titleStyle.Render("WINZCLEAN")+"  "+
 			mutedStyle.Render("v0.1.0-dev"),
 		"",
-		accentStyle.Render("Storage Explorer")+"  "+
-			successStyle.Render(result.Duration.String()),
+		accentStyle.Render("Storage Explorer")+"  "+scanStatus,
 		truncateText(result.Path, width),
 		"",
 		m.renderExplorerSummary(width),
@@ -514,7 +519,7 @@ func (m model) viewExplorer() string {
 		m.renderExplorerPosition(),
 		footerStyle.Render(
 			truncateText(
-				"↑/↓ Navigate  Home/End  PgUp/PgDn  Esc Back  r Rescan  q Quit",
+				"↑↑/↓ Navigate  Enter Open  Esc Back  r Refresh  q Quit",
 				width,
 			),
 		),

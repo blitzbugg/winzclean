@@ -36,9 +36,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		m.scanResult = msg.result
-		m.screen = screenExplorer
+		m.currentPath = msg.result.Path
+		m.scanPath = ""
+		m.cacheHit = false
+
+		m.cacheResult(msg.result)
+
 		m.explorerCursor = 0
 		m.explorerOffset = 0
+		m.screen = screenExplorer
 
 		m.adjustExplorerOffset()
 
@@ -72,11 +78,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case screenScanning:
 			if key.Matches(msg, keys.Back) {
-				m.cancelScan()
-				m.scanID++
-				m.screen = screenDrives
-				m.selected = nil
-				m.err = nil
+				return m.cancelNavigationScan()
 			}
 
 		case screenExplorer:
