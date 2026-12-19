@@ -45,6 +45,11 @@ type model struct {
 	history        []navigationFrame
 	scanCache      map[string]*scanner.Result
 	cacheHit       bool
+	searchQuery    string
+	searchActive   bool
+	sortMode       sortMode
+	sortAscending  bool
+	entryFilter    entryFilter
 }
 
 func newModel() model {

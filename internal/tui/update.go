@@ -23,6 +23,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.offset = 0
 
 	case scanFinishedMsg:
+		m.searchActive = false
 		if msg.id != m.scanID ||
 			m.screen != screenScanning {
 			return m, nil
@@ -66,6 +67,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.KeyMsg:
+
+		if m.screen == screenExplorer && m.searchActive {
+			return m.updateSearch(msg)
+		}
+
 		if key.Matches(msg, keys.Quit) {
 			m.cancelScan()
 			return m, tea.Quit

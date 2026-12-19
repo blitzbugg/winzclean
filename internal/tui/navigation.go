@@ -8,11 +8,15 @@ import (
 )
 
 type navigationFrame struct {
-	path     string
-	result   *scanner.Result
-	cursor   int
-	offset   int
-	cacheHit bool
+	path          string
+	result        *scanner.Result
+	cursor        int
+	offset        int
+	cacheHit      bool
+	searchQuery   string
+	sortMode      sortMode
+	sortAscending bool
+	entryFilter   entryFilter
 }
 
 func cacheKey(path string) string {
@@ -36,7 +40,7 @@ func (m model) openDirectory() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	entries := m.scanResult.Entries
+	entries := m.visibleEntries()
 
 	if m.explorerCursor < 0 ||
 		m.explorerCursor >= len(entries) {
@@ -52,16 +56,21 @@ func (m model) openDirectory() (tea.Model, tea.Cmd) {
 	m.history = append(
 		m.history,
 		navigationFrame{
-			path:     m.currentPath,
-			result:   m.scanResult,
-			cursor:   m.explorerCursor,
-			offset:   m.explorerOffset,
-			cacheHit: m.cacheHit,
+			path:          m.currentPath,
+			result:        m.scanResult,
+			cursor:        m.explorerCursor,
+			offset:        m.explorerOffset,
+			cacheHit:      m.cacheHit,
+			searchQuery:   m.searchQuery,
+			sortMode:      m.sortMode,
+			sortAscending: m.sortAscending,
+			entryFilter:   m.entryFilter,
 		},
 	)
 
-	if cached, exists := m.scanCache[cacheKey(entry.Path)]; exists {
+	m.resetExplorerPosition()
 
+	if cached, exists := m.scanCache[cacheKey(entry.Path)]; exists {
 		m.currentPath = entry.Path
 		m.scanResult = cached
 		m.explorerCursor = 0
@@ -81,6 +90,7 @@ func (m model) openDirectory() (tea.Model, tea.Cmd) {
 func (m model) goBack() (tea.Model, tea.Cmd) {
 	m.cancelScan()
 	m.scanID++
+	m.resetExplorerPosition()
 
 	if len(m.history) == 0 {
 		m.screen = screenDrives
@@ -109,6 +119,11 @@ func (m model) goBack() (tea.Model, tea.Cmd) {
 	m.cacheHit = frame.cacheHit
 	m.err = nil
 	m.screen = screenExplorer
+	m.searchQuery = frame.searchQuery
+	m.sortMode = frame.sortMode
+	m.sortAscending = frame.sortAscending
+	m.entryFilter = frame.entryFilter
+	m.searchActive = false
 
 	m.adjustExplorerOffset()
 

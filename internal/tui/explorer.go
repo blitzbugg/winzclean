@@ -13,7 +13,7 @@ import (
 func (m model) explorerVisibleRows() int {
 	width := max(1, m.width-4)
 
-	reserved := 14
+	reserved := 17
 
 	if m.scanResult != nil {
 		summary := m.renderExplorerSummary(width)
@@ -28,15 +28,14 @@ func (m model) explorerVisibleRows() int {
 }
 
 func (m *model) adjustExplorerOffset() {
-	if m.scanResult == nil ||
-		len(m.scanResult.Entries) == 0 {
+	count := len(m.visibleEntries())
 
+	if count == 0 {
 		m.explorerCursor = 0
 		m.explorerOffset = 0
 		return
 	}
 
-	count := len(m.scanResult.Entries)
 	rows := min(m.explorerVisibleRows(), count)
 
 	m.explorerCursor = max(
@@ -74,11 +73,34 @@ func (m model) updateExplorer(
 		return m, nil
 	}
 
-	count := len(m.scanResult.Entries)
+	count := len(m.visibleEntries())
 	last := max(0, count-1)
 	page := m.explorerVisibleRows()
 
 	switch {
+	case msg.String() == "/":
+		m.searchActive = true
+		return m, nil
+
+	case msg.String() == "x":
+		m.searchQuery = ""
+		m.resetExplorerPosition()
+
+	case msg.String() == "s":
+		m.sortMode =
+			(m.sortMode + 1) % sortModeCount
+
+		m.resetExplorerPosition()
+
+	case msg.String() == "o":
+		m.sortAscending = !m.sortAscending
+		m.resetExplorerPosition()
+
+	case msg.String() == "f":
+		m.entryFilter =
+			(m.entryFilter + 1) % filterModeCount
+
+		m.resetExplorerPosition()
 
 	case key.Matches(msg, keys.Back):
 		return m.goBack()
@@ -162,12 +184,14 @@ func (m model) renderExplorerSummary(
 }
 
 func (m model) renderEntryList(width int) string {
-	entries := m.scanResult.Entries
+	entries := m.visibleEntries()
 
 	if len(entries) == 0 {
-		return mutedStyle.Render(
-			"No entries found.",
-		)
+		if len(m.scanResult.Entries) == 0 {
+			return mutedStyle.Render("No entries found.")
+		}
+
+		return warningStyle.Render("No matching entries.")
 	}
 
 	sizeWidth := 12
@@ -289,9 +313,12 @@ func (m model) renderEntryRow(
 }
 
 func (m model) renderEntryDetails(width int) string {
-	entries := m.scanResult.Entries
+	entries := m.visibleEntries()
 
-	if len(entries) == 0 {
+	if len(entries) == 0 ||
+		m.explorerCursor < 0 ||
+		m.explorerCursor >= len(entries) {
+
 		return ""
 	}
 
@@ -359,10 +386,13 @@ func (m model) entryPercentage(
 }
 
 func (m model) renderExplorerPosition() string {
-	count := len(m.scanResult.Entries)
+	count := len(m.visibleEntries())
+	total := len(m.scanResult.Entries)
 
 	if count == 0 {
-		return mutedStyle.Render("0 entries")
+		return mutedStyle.Render(
+			fmt.Sprintf("0 of %d entries", total),
+		)
 	}
 
 	start := m.explorerOffset + 1
@@ -374,11 +404,12 @@ func (m model) renderExplorerPosition() string {
 
 	return mutedStyle.Render(
 		fmt.Sprintf(
-			"Entry %d of %d | Showing %d-%d",
+			"Entry %d/%d | Showing %d-%d | Total %d",
 			m.explorerCursor+1,
 			count,
 			start,
 			end,
+			total,
 		),
 	)
 }
@@ -483,6 +514,8 @@ func (m model) viewExplorer() string {
 		"",
 		m.renderExplorerSummary(width),
 		"",
+		m.renderFilterStatus(width),
+		"",
 	)
 
 	var body string
@@ -512,16 +545,25 @@ func (m model) viewExplorer() string {
 		)
 	}
 
+	controls := "↑/↓ Navigate  Enter Open  Esc Back  r Refresh  q Quit"
+
+	if m.searchActive {
+		controls = "Type to search  Enter/Esc Done  Ctrl+U Clear"
+	}
+
 	footer := lipgloss.JoinVertical(
 		lipgloss.Left,
 		"",
 		status,
 		m.renderExplorerPosition(),
-		footerStyle.Render(
+		mutedStyle.Render(
 			truncateText(
-				"↑↑/↓ Navigate  Enter Open  Esc Back  r Refresh  q Quit",
+				"/ Search  x Clear  s Sort  o Order  f Filter",
 				width,
 			),
+		),
+		footerStyle.Render(
+			truncateText(controls, width),
 		),
 	)
 
