@@ -29,6 +29,9 @@ func (m model) View() string {
 
 	case screenExplorer:
 		switch {
+		case m.cleanup.active:
+			content = m.viewCleanup()
+
 		case m.showOpportunities:
 			content = m.viewOpportunities()
 

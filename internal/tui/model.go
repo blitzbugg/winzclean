@@ -65,6 +65,8 @@ type model struct {
 	opportunityError  error
 	opportunityCursor int
 	opportunityOffset int
+
+	cleanup cleanupState
 }
 
 func newModel() model {

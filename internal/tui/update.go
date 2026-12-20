@@ -20,12 +20,28 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.adjustOpportunityOffset()
 		}
 
+		if m.cleanup.active {
+			m.adjustCleanupOffset()
+		}
+
 	case drivesLoadedMsg:
 		m.loading = false
 		m.err = msg.err
 		m.drives = msg.drives
 		m.cursor = 0
 		m.offset = 0
+
+	case cleanupPlanMsg:
+		m.handleCleanupPlan(msg)
+		m.adjustCleanupOffset()
+
+		return m, nil
+
+	case cleanupDryRunMsg:
+		m.handleCleanupDryRun(msg)
+		m.adjustCleanupOffset()
+
+		return m, nil
 
 	case scanFinishedMsg:
 		if msg.id != m.scanID ||
@@ -63,6 +79,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case spinner.TickMsg:
+		if m.cleanup.active && m.cleanup.busy() {
+			var cmd tea.Cmd
+
+			m.spinner, cmd = m.spinner.Update(msg)
+
+			return m, cmd
+		}
 		if m.loading ||
 			(m.screen == screenScanning && m.err == nil) {
 
@@ -74,6 +97,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.KeyMsg:
+
+		if m.cleanup.active {
+			cmd := m.updateCleanup(msg)
+
+			return m, cmd
+		}
 
 		// 1. Cleanup opportunity overlay.
 		if m.showOpportunities {

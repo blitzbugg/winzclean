@@ -70,6 +70,9 @@ func (m *model) closeOpportunities() {
 	m.opportunityError = nil
 	m.opportunityCursor = 0
 	m.opportunityOffset = 0
+	if m.cleanup.active {
+		m.closeCleanup()
+	}
 }
 
 func (m model) opportunityCount() int {
@@ -162,6 +165,12 @@ func (m model) updateOpportunities(
 		msg.String() == "c" {
 
 		m.closeOpportunities()
+
+		return m, nil
+	}
+
+	if msg.String() == "b" {
+		m.openCleanup()
 
 		return m, nil
 	}
@@ -350,7 +359,7 @@ func (m model) renderOpportunityFooter(width int) string {
 		),
 		mutedStyle.Render(
 			truncateText(
-				"Up/Down Move  Enter Details  Esc Back",
+				"Enter Details | b Plan | Esc Back | q Quit",
 				width,
 			),
 		),
