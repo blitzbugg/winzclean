@@ -9,7 +9,7 @@ func defaultRules() []Rule {
 	systemRoot := os.Getenv("SystemRoot")
 	userProfile := os.Getenv("USERPROFILE")
 
-	return []Rule{
+	rules := []Rule{
 		{
 			ID:       "windows.system-directory",
 			Name:     "Windows system storage",
@@ -165,4 +165,10 @@ func defaultRules() []Rule {
 			},
 		},
 	}
+	rules = append(rules, developerCacheRules()...)
+	rules = append(rules, browserCacheRules()...)
+	rules = append(rules, applicationCacheRules()...)
+	rules = append(rules, installedApplicationRules()...)
+
+	return rules
 }
