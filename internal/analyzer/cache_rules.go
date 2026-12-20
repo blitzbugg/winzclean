@@ -8,26 +8,48 @@ import (
 
 // envPath prevents missing environment variables
 // from producing unintended relative paths.
+
 func envPath(env string, parts ...string) string {
 	root := os.Getenv(env)
 
-	if root == "" || !filepath.IsAbs(root) {
+	if !validProtectionPath(root) {
 		return ""
 	}
 
-	return filepath.Join(
+	path := filepath.Join(
 		append([]string{root}, parts...)...,
 	)
+
+	if !validProtectionPath(path) {
+		return ""
+	}
+
+	return path
 }
 
 func directoryAt(paths ...string) func(string, bool) bool {
+	validPaths := make([]string, 0, len(paths))
+
+	for _, candidate := range paths {
+		if !validProtectionPath(candidate) {
+			continue
+		}
+
+		validPaths = append(
+			validPaths,
+			normalizePath(candidate),
+		)
+	}
+
 	return func(path string, isDir bool) bool {
-		if !isDir {
+		if !isDir || !validProtectionPath(path) {
 			return false
 		}
 
-		for _, candidate := range paths {
-			if pathEquals(path, candidate) {
+		path = normalizePath(path)
+
+		for _, candidate := range validPaths {
+			if path == candidate {
 				return true
 			}
 		}

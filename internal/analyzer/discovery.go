@@ -2,11 +2,11 @@ package analyzer
 
 import (
 	"fmt"
+	"github.com/blitzbugg/winzclean/internal/scanner"
+	"math"
 	"path/filepath"
 	"slices"
 	"time"
-
-	"github.com/blitzbugg/winzclean/internal/scanner"
 )
 
 type DiscoveryEngine struct {
@@ -73,6 +73,13 @@ func (d *DiscoveryEngine) Discover(
 		seen[path] = struct{}{}
 
 		assessment := d.analyzer.Assess(entry)
+
+		if entry.Size > math.MaxUint64-report.TotalBytes {
+			return nil, fmt.Errorf(
+				"logical storage size overflow: %q",
+				entry.Path,
+			)
+		}
 
 		report.TotalEntries++
 		report.TotalBytes += entry.Size
