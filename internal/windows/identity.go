@@ -19,6 +19,9 @@ type FileMetadata struct {
 	Attributes    uint32
 	LinkCount     uint32
 	Size          uint64
+
+	CreationTime  int64
+	LastWriteTime int64
 }
 
 func (m FileMetadata) IsDirectory() bool {
@@ -87,6 +90,9 @@ func InspectPath(path string) (FileMetadata, error) {
 
 	result.Size = uint64(info.FileSizeHigh)<<32 |
 		uint64(info.FileSizeLow)
+
+	result.CreationTime = info.CreationTime.Nanoseconds()
+	result.LastWriteTime = info.LastWriteTime.Nanoseconds()
 
 	// Do not attempt to resolve a reparse-point target.
 	if result.IsReparsePoint() {

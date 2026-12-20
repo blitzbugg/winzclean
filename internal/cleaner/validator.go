@@ -13,6 +13,11 @@ import (
 	"github.com/blitzbugg/winzclean/internal/windows"
 )
 
+type objectVisitor func(
+	path string,
+	metadata windows.FileMetadata,
+) error
+
 type Validator struct {
 	protection *analyzer.ProtectionPolicy
 }
@@ -33,6 +38,14 @@ func NewValidator() *Validator {
 func (v *Validator) Validate(
 	ctx context.Context,
 	path string,
+) (ValidationResult, error) {
+	return v.validate(ctx, path, nil)
+}
+
+func (v *Validator) validate(
+	ctx context.Context,
+	path string,
+	visit objectVisitor,
 ) (ValidationResult, error) {
 
 	var result ValidationResult
@@ -123,6 +136,20 @@ func (v *Validator) Validate(
 					"system attribute detected: %q",
 					current,
 				)
+			}
+
+			if current == path &&
+				metadata.Identity != root.Identity {
+
+				return fmt.Errorf(
+					"root identity changed during traversal",
+				)
+			}
+
+			if visit != nil {
+				if err := visit(current, metadata); err != nil {
+					return err
+				}
 			}
 
 			if metadata.IsDirectory() {
