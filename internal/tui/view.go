@@ -14,8 +14,8 @@ func (m model) View() string {
 		return "Initializing WinzClean..."
 	}
 
-	if m.width < 40 || m.height < 16 {
-		return "Terminal too small. Please resize.\n\nq Quit"
+	if m.width < 40 || m.height < 18 {
+		return "Terminal too small. Please resize to at least 40x18."
 	}
 
 	var content string
@@ -28,7 +28,16 @@ func (m model) View() string {
 		content = m.viewScanning()
 
 	case screenExplorer:
-		content = m.viewExplorer()
+		switch {
+		case m.showHelp:
+			content = m.viewHelp()
+
+		case m.showPath:
+			content = m.viewFullPath()
+
+		default:
+			content = m.viewExplorer()
+		}
 
 	default:
 		content = "Unknown screen"

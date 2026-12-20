@@ -72,6 +72,35 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateSearch(msg)
 		}
 
+		if m.showHelp || m.showPath {
+			if key.Matches(msg, keys.Quit) {
+				m.cancelScan()
+				return m, tea.Quit
+			}
+
+			if msg.Type == tea.KeyEsc ||
+				(m.showHelp && msg.String() == "?") ||
+				(m.showPath && msg.String() == "p") {
+
+				m.showHelp = false
+				m.showPath = false
+			}
+
+			return m, nil
+		}
+
+		if m.screen == screenExplorer {
+			switch msg.String() {
+			case "?":
+				m.showHelp = true
+				return m, nil
+
+			case "p":
+				m.showPath = true
+				return m, nil
+			}
+		}
+
 		if key.Matches(msg, keys.Quit) {
 			m.cancelScan()
 			return m, tea.Quit

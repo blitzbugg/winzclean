@@ -11,20 +11,180 @@ import (
 )
 
 func (m model) explorerVisibleRows() int {
-	width := max(1, m.width-4)
+	if m.scanResult == nil {
+		return 1
+	}
 
-	reserved := 17
+	return m.explorerLayout().rows
+}
 
-	if m.scanResult != nil {
-		summary := m.renderExplorerSummary(width)
+func (m model) renderExplorerHeader(width int) string {
+	result := m.scanResult
 
-		reserved += max(
-			0,
-			lipgloss.Height(summary)-1,
+	if result == nil {
+		return titleStyle.Render("WINZCLEAN")
+	}
+
+	status := result.Duration.String()
+
+	if m.cacheHit {
+		status = "Cached"
+	}
+
+	heading := titleStyle.Render("WINZCLEAN") +
+		"  " +
+		mutedStyle.Render("v0.1.0-dev")
+
+	path := truncateText(
+		safeTerminalText(result.Path),
+		width,
+	)
+
+	explorer := accentStyle.Render(
+		"Storage Explorer",
+	) + "  " + successStyle.Render(status)
+
+	if m.height < 24 || width < 60 {
+		return lipgloss.JoinVertical(
+			lipgloss.Left,
+			heading,
+			path,
+			truncateText(
+				fmt.Sprintf(
+					"%s | %d files | %d dirs",
+					formatBytes(result.TotalBytes),
+					result.TotalFiles,
+					result.TotalDirs,
+				),
+				width,
+			),
+			m.renderFilterStatus(width),
 		)
 	}
 
-	return max(1, m.height-reserved)
+	return lipgloss.JoinVertical(
+		lipgloss.Left,
+		heading,
+		"",
+		explorer,
+		textStyle.Render(path),
+		"",
+		m.renderExplorerSummary(width),
+		"",
+		m.renderFilterStatus(width),
+		"",
+	)
+}
+
+func (m model) renderExplorerFooter(width int) string {
+	result := m.scanResult
+
+	if result == nil {
+		return ""
+	}
+
+	count := len(m.visibleEntries())
+	total := len(result.Entries)
+
+	position := fmt.Sprintf(
+		"0/%d entries",
+		total,
+	)
+
+	if count > 0 {
+		position = fmt.Sprintf(
+			"Entry %d/%d | Total %d",
+			m.explorerCursor+1,
+			count,
+			total,
+		)
+	}
+
+	status := successStyle.Render("Scan completed")
+
+	if !result.Complete {
+		status = warningStyle.Render(
+			fmt.Sprintf(
+				"Partial scan | %d skipped",
+				result.Skipped,
+			),
+		)
+	}
+
+	controls := "↑↓ Move  Enter Open  Esc Back  ? Help"
+
+	if m.searchActive {
+		controls = "Type to search | Enter/Esc Done"
+	}
+
+	if m.height < 24 || width < 60 {
+		return lipgloss.JoinVertical(
+			lipgloss.Left,
+			status,
+			mutedStyle.Render(
+				truncateText(position, width),
+			),
+			mutedStyle.Render(
+				truncateText(controls, width),
+			),
+		)
+	}
+
+	return lipgloss.JoinVertical(
+		lipgloss.Left,
+		"",
+		status,
+		mutedStyle.Render(
+			truncateText(position, width),
+		),
+		mutedStyle.Render(
+			truncateText(
+				"/ Search  x Clear  s Sort  o Order  f Filter",
+				width,
+			),
+		),
+		mutedStyle.Render(
+			truncateText(controls, width),
+		),
+	)
+}
+
+func (m model) renderCompactDetails(width int) string {
+	entries := m.visibleEntries()
+
+	if m.explorerCursor < 0 ||
+		m.explorerCursor >= len(entries) {
+
+		return ""
+	}
+
+	entry := entries[m.explorerCursor]
+
+	entryType := "File"
+
+	if entry.IsDir {
+		entryType = "Directory"
+	}
+
+	details := fmt.Sprintf(
+		"%s | %s | %.1f%%",
+		entryType,
+		formatBytes(entry.Size),
+		m.entryPercentage(entry),
+	)
+
+	return lipgloss.JoinVertical(
+		lipgloss.Left,
+		accentStyle.Render(
+			truncateText(
+				safeTerminalText(entry.Path),
+				width,
+			),
+		),
+		mutedStyle.Render(
+			truncateText(details, width),
+		),
+	)
 }
 
 func (m *model) adjustExplorerOffset() {
@@ -198,6 +358,11 @@ func (m model) renderEntryList(width int) string {
 	percentWidth := 7
 	barWidth := 0
 
+	if width < 60 {
+		sizeWidth = 10
+		percentWidth = 6
+	}
+
 	if width >= 60 {
 		barWidth = min(20, width/4)
 	}
@@ -271,7 +436,7 @@ func (m model) renderEntryRow(
 		prefix = "❯ "
 	}
 
-	name := entry.Name
+	name := safeTerminalText(entry.Name)
 
 	if entry.IsDir {
 		name += "\\"
@@ -337,7 +502,10 @@ func (m model) renderEntryDetails(width int) string {
 		explorerHeadingStyle.Render("ENTRY DETAILS"),
 		"",
 		accentStyle.Render(
-			truncateText(entry.Name, innerWidth),
+			truncateText(
+				safeTerminalText(entry.Name),
+				innerWidth,
+			),
 		),
 		mutedStyle.Render(entryType),
 		"",
@@ -364,7 +532,10 @@ func (m model) renderEntryDetails(width int) string {
 		lines,
 		"",
 		mutedStyle.Render("Full path"),
-		truncateText(entry.Path, innerWidth),
+		truncateText(
+			safeTerminalText(entry.Path),
+			innerWidth,
+		),
 	)
 
 	return explorerPanelStyle.
@@ -422,23 +593,45 @@ func explorerUsageBar(
 	width = max(1, width)
 	percent = max(0, min(100, percent))
 
-	filled := int(
-		percent / 100 * float64(width),
-	)
-
-	if percent > 0 && filled == 0 {
-		filled = 1
+	// Eight levels of precision per character.
+	blocks := []string{
+		"",
+		"▏",
+		"▎",
+		"▍",
+		"▌",
+		"▋",
+		"▊",
+		"▉",
 	}
 
-	return explorerBarStyle.Render(
-		strings.Repeat("█", filled),
-	) + explorerEmptyBarStyle.Render(
-		strings.Repeat("░", width-filled),
+	units := int(
+		percent / 100 * float64(width*8),
 	)
+
+	full := units / 8
+	remainder := units % 8
+
+	bar := strings.Repeat("█", full)
+	used := full
+
+	if remainder > 0 && full < width {
+		bar += blocks[remainder]
+		used++
+	}
+
+	return explorerBarStyle.Render(bar) +
+		explorerEmptyBarStyle.Render(
+			strings.Repeat(
+				"░",
+				max(0, width-used),
+			),
+		)
 }
 
 func truncateText(value string, width int) string {
 	width = max(0, width)
+	value = safeTerminalText(value)
 
 	if lipgloss.Width(value) <= width {
 		return value
@@ -488,84 +681,39 @@ func padLeft(value string, width int) string {
 }
 
 func (m model) viewExplorer() string {
-	result := m.scanResult
-
-	if result == nil {
-		return warningStyle.Render("No scan results available.")
+	if m.scanResult == nil {
+		return warningStyle.Render(
+			"No scan results available.",
+		)
 	}
 
-	width := max(1, m.width-4)
+	layout := m.explorerLayout()
 
-	scanStatus := successStyle.Render(
-		result.Duration.String(),
-	)
-
-	if m.cacheHit {
-		scanStatus = successStyle.Render("Cached")
-	}
-
-	header := lipgloss.JoinVertical(
-		lipgloss.Left,
-		titleStyle.Render("WINZCLEAN")+"  "+
-			mutedStyle.Render("v0.1.0-dev"),
-		"",
-		accentStyle.Render("Storage Explorer")+"  "+scanStatus,
-		truncateText(result.Path, width),
-		"",
-		m.renderExplorerSummary(width),
-		"",
-		m.renderFilterStatus(width),
-		"",
-	)
+	header := m.renderExplorerHeader(layout.width)
+	footer := m.renderExplorerFooter(layout.width)
 
 	var body string
 
-	if width >= 100 && m.height >= 28 {
-		detailsWidth := 30
-		listWidth := width - detailsWidth - 1
+	switch layout.mode {
 
+	case layoutWide:
 		body = lipgloss.JoinHorizontal(
 			lipgloss.Top,
-			m.renderEntryList(listWidth),
+			m.renderEntryList(layout.listWidth),
 			" ",
-			m.renderEntryDetails(detailsWidth),
+			m.renderEntryDetails(layout.detailsWidth),
 		)
-	} else {
-		body = m.renderEntryList(width)
-	}
 
-	status := successStyle.Render("Scan completed")
-
-	if !result.Complete {
-		status = warningStyle.Render(
-			fmt.Sprintf(
-				"Partial scan | %d skipped",
-				result.Skipped,
-			),
+	case layoutCompact:
+		body = lipgloss.JoinVertical(
+			lipgloss.Left,
+			m.renderEntryList(layout.listWidth),
+			m.renderCompactDetails(layout.width),
 		)
+
+	default:
+		body = m.renderEntryList(layout.listWidth)
 	}
-
-	controls := "↑/↓ Navigate  Enter Open  Esc Back  r Refresh  q Quit"
-
-	if m.searchActive {
-		controls = "Type to search  Enter/Esc Done  Ctrl+U Clear"
-	}
-
-	footer := lipgloss.JoinVertical(
-		lipgloss.Left,
-		"",
-		status,
-		m.renderExplorerPosition(),
-		mutedStyle.Render(
-			truncateText(
-				"/ Search  x Clear  s Sort  o Order  f Filter",
-				width,
-			),
-		),
-		footerStyle.Render(
-			truncateText(controls, width),
-		),
-	)
 
 	return lipgloss.JoinVertical(
 		lipgloss.Left,

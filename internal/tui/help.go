@@ -1,0 +1,90 @@
+package tui
+
+import (
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+func (m model) viewHelp() string {
+	width := max(1, m.width-4)
+
+	lines := []string{
+		titleStyle.Render("WINZCLEAN — HELP"),
+		"",
+		accentStyle.Render("NAVIGATION"),
+		"Up / k       Move up",
+		"Down / j     Move down",
+		"Home / g     First entry",
+		"End / G      Last entry",
+		"PgUp         Previous page",
+		"PgDn         Next page",
+		"Enter / →    Open directory",
+		"Esc / ←      Return to parent",
+		"",
+		accentStyle.Render("SEARCH AND FILTER"),
+		"/            Search",
+		"x            Clear search",
+		"s            Sort criteria",
+		"o            Sort order",
+		"f            Entry type filter",
+		"",
+		accentStyle.Render("GENERAL"),
+		"r            Refresh directory",
+		"p            Inspect full path",
+		"?            Toggle help",
+		"q / Ctrl+C   Quit",
+		"",
+		mutedStyle.Render("Esc or ? to close"),
+	}
+
+	if m.height < 28 {
+		lines = []string{
+			titleStyle.Render("WINZCLEAN — HELP"),
+			"",
+			"↑↓ / jk      Move",
+			"Home/End     First/last",
+			"PgUp/PgDn    Page navigation",
+			"Enter/→      Open",
+			"Esc/←        Back",
+			"/ / x        Search/clear",
+			"s / o / f    Sort/order/filter",
+			"r / p        Refresh/path",
+			"q            Quit",
+			"",
+			"Esc or ? to close",
+		}
+	}
+
+	return lipgloss.NewStyle().
+		MaxWidth(width).
+		Render(strings.Join(lines, "\n"))
+}
+
+func (m model) viewFullPath() string {
+	width := max(1, m.width-4)
+
+	path := m.currentPath
+	entries := m.visibleEntries()
+
+	if m.explorerCursor >= 0 &&
+		m.explorerCursor < len(entries) {
+
+		path = entries[m.explorerCursor].Path
+	}
+
+	path = safeTerminalText(path)
+
+	return lipgloss.JoinVertical(
+		lipgloss.Left,
+		titleStyle.Render("WINZCLEAN"),
+		"",
+		accentStyle.Render("FULL PATH"),
+		"",
+		lipgloss.NewStyle().
+			Width(width).
+			Render(path),
+		"",
+		mutedStyle.Render("Esc or p to close"),
+	)
+}

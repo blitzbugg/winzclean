@@ -50,6 +50,8 @@ type model struct {
 	sortMode       sortMode
 	sortAscending  bool
 	entryFilter    entryFilter
+	showHelp       bool
+	showPath       bool
 }
 
 func newModel() model {
