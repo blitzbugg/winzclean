@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"github.com/blitzbugg/winzclean/internal/analyzer"
 	"github.com/blitzbugg/winzclean/internal/scanner"
 	"github.com/blitzbugg/winzclean/internal/windows"
 	"github.com/charmbracelet/bubbles/spinner"
@@ -52,6 +53,18 @@ type model struct {
 	entryFilter    entryFilter
 	showHelp       bool
 	showPath       bool
+	// Storage intelligence
+	intelligenceEngine *analyzer.Analyzer
+	discoveryEngine    *analyzer.DiscoveryEngine
+
+	showIntelligence       bool
+	showOpportunities      bool
+	showOpportunityDetails bool
+
+	opportunityReport *analyzer.DiscoveryReport
+	opportunityError  error
+	opportunityCursor int
+	opportunityOffset int
 }
 
 func newModel() model {
@@ -60,9 +73,11 @@ func newModel() model {
 	s.Style = accentStyle
 
 	return model{
-		screen:  screenDrives,
-		loading: true,
-		spinner: s,
+		screen:             screenDrives,
+		loading:            true,
+		spinner:            s,
+		intelligenceEngine: analyzer.NewAnalyzer(),
+		discoveryEngine:    analyzer.NewDiscoveryEngine(),
 	}
 }
 

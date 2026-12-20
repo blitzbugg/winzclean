@@ -29,6 +29,12 @@ func (m model) View() string {
 
 	case screenExplorer:
 		switch {
+		case m.showOpportunities:
+			content = m.viewOpportunities()
+
+		case m.showIntelligence:
+			content = m.viewIntelligence()
+
 		case m.showHelp:
 			content = m.viewHelp()
 

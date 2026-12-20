@@ -12,8 +12,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+
 		m.adjustOffset()
 		m.adjustExplorerOffset()
+
+		if m.showOpportunities {
+			m.adjustOpportunityOffset()
+		}
 
 	case drivesLoadedMsg:
 		m.loading = false
@@ -23,12 +28,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.offset = 0
 
 	case scanFinishedMsg:
-		m.searchActive = false
 		if msg.id != m.scanID ||
 			m.screen != screenScanning {
 			return m, nil
 		}
 
+		m.searchActive = false
 		m.cancelScan()
 
 		if msg.err != nil {
@@ -53,12 +58,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.id == m.scanID &&
 			m.screen == screenScanning &&
 			m.err == nil {
+
 			return m, scanTick(m.scanID)
 		}
 
 	case spinner.TickMsg:
 		if m.loading ||
 			(m.screen == screenScanning && m.err == nil) {
+
 			var cmd tea.Cmd
 
 			m.spinner, cmd = m.spinner.Update(msg)
@@ -68,10 +75,33 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 
+		// 1. Cleanup opportunity overlay.
+		if m.showOpportunities {
+			return m.updateOpportunities(msg)
+		}
+
+		// 2. Storage intelligence overlay.
+		if m.showIntelligence {
+			if key.Matches(msg, keys.Quit) {
+				m.cancelScan()
+				return m, tea.Quit
+			}
+
+			if key.Matches(msg, keys.Back) ||
+				msg.String() == "i" {
+
+				m.showIntelligence = false
+			}
+
+			return m, nil
+		}
+
+		// 3. Active search input.
 		if m.screen == screenExplorer && m.searchActive {
 			return m.updateSearch(msg)
 		}
 
+		// 4. Help and full-path overlays.
 		if m.showHelp || m.showPath {
 			if key.Matches(msg, keys.Quit) {
 				m.cancelScan()
@@ -89,8 +119,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
+		// 5. Global quit handling.
+		if key.Matches(msg, keys.Quit) {
+			m.cancelScan()
+			return m, tea.Quit
+		}
+
+		// 6. Explorer-specific shortcuts.
 		if m.screen == screenExplorer {
 			switch msg.String() {
+
 			case "?":
 				m.showHelp = true
 				return m, nil
@@ -98,14 +136,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "p":
 				m.showPath = true
 				return m, nil
+
+			case "c":
+				return m.openOpportunities()
+
+			case "i":
+				return m.openIntelligence()
 			}
 		}
 
-		if key.Matches(msg, keys.Quit) {
-			m.cancelScan()
-			return m, tea.Quit
-		}
-
+		// 7. Screen-specific keyboard handling.
 		switch m.screen {
 
 		case screenDrives:

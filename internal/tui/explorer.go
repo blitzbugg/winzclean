@@ -111,7 +111,7 @@ func (m model) renderExplorerFooter(width int) string {
 		)
 	}
 
-	controls := "↑↓ Move  Enter Open  Esc Back  ? Help"
+	controls := "↑↓ Move  Enter Open  Esc Back  c Cleanups  i Info  ? Help"
 
 	if m.searchActive {
 		controls = "Type to search | Enter/Esc Done"
@@ -537,6 +537,21 @@ func (m model) renderEntryDetails(width int) string {
 			innerWidth,
 		),
 	)
+
+	if assessment, ok := m.selectedAssessment(); ok {
+		lines = append(
+			lines,
+			"",
+			explorerHeadingStyle.Render("INTELLIGENCE"),
+			truncateText(
+				safeTerminalText(assessment.Classification.Name),
+				innerWidth,
+			),
+			"Risk: "+renderRisk(
+				assessment.EffectiveRisk,
+			),
+		)
+	}
 
 	return explorerPanelStyle.
 		Width(innerWidth).

@@ -53,6 +53,8 @@ func (m model) viewHelp() string {
 			"q            Quit",
 			"",
 			"Esc or ? to close",
+			"c          Cleanup opportunities",
+			"i          Inspect storage intelligence",
 		}
 	}
 
