@@ -91,19 +91,42 @@ func NewExecutor() *Executor {
 	}
 }
 
+// Execute performs an authorized cleanup without
+// publishing progress callbacks.
+//
+// This preserves the original executor API.
 func (e *Executor) Execute(
 	ctx context.Context,
 	manifest *Manifest,
 	authorization *Authorization,
 ) (*ExecutionReport, error) {
 
+	return e.ExecuteWithProgress(
+		ctx,
+		manifest,
+		authorization,
+		nil,
+	)
+}
+
+// ExecuteWithProgress performs an authorized cleanup
+// and publishes synchronous progress snapshots.
+//
+// Filesystem operations remain sequential. Cancellation
+// is cooperative and cannot undo completed operations.
+func (e *Executor) ExecuteWithProgress(
+	ctx context.Context,
+	manifest *Manifest,
+	authorization *Authorization,
+	callback ProgressCallback,
+) (*ExecutionReport, error) {
+
+	// Preserve the original pre-execution checks.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
-	if manifest == nil ||
-		manifest.TargetCount() == 0 {
-
+	if manifest == nil || manifest.TargetCount() == 0 {
 		return nil, fmt.Errorf(
 			"valid cleanup manifest required",
 		)
@@ -122,43 +145,135 @@ func (e *Executor) Execute(
 		true,
 	) {
 		return nil, fmt.Errorf(
-			"cleanup authorization already used",
+			"authorization already used",
 		)
 	}
 
-	// Independently verify the complete manifest
-	// before performing any destructive operation.
-	preview, err := e.dryRunner.Run(ctx, manifest)
+	startedAt := time.Now()
 
-	if err != nil {
-		return nil, err
+	var plannedBytes uint64
+
+	for _, target := range manifest.targets {
+		plannedBytes += target.LogicalBytes
 	}
-
-	if !preview.AllVerified() {
-		return nil, fmt.Errorf(
-			"execution blocked: manifest verification failed",
-		)
-	}
-
-	started := time.Now()
 
 	report := &ExecutionReport{
-		StartedAt:         started,
-		Status:            ExecutionStopped,
+		StartedAt:         startedAt,
 		PlannedOperations: manifest.OperationCount(),
 	}
 
+	// Publish snapshots using the current report.
+	emit := func(
+		phase ProgressPhase,
+		path string,
+		reason string,
+	) {
+		publishProgress(
+			callback,
+			phase,
+			path,
+			plannedBytes,
+			report,
+			startedAt,
+			reason,
+		)
+	}
+
+	// Finalize execution and publish exactly one
+	// terminal progress snapshot.
 	finish := func() *ExecutionReport {
-		report.Duration = time.Since(started)
+		report.Duration = time.Since(startedAt)
+
+		var phase ProgressPhase
+		var path string
+		var reason string
+
+		switch report.Status {
+		case ExecutionCompleted:
+			phase = ProgressCompleted
+
+		case ExecutionCancelled:
+			phase = ProgressCancelled
+
+		default:
+			phase = ProgressStopped
+		}
+
+		if report.Failure != nil {
+			path = report.Failure.Path
+			reason = report.Failure.Reason
+		}
+
+		emit(phase, path, reason)
+
 		return report
 	}
 
-	for _, target := range manifest.targets {
-		// Record the expected directory identities
-		// for ancestor verification.
-		directories := make(
-			map[string]Operation,
+	stop := func(
+		status ExecutionStatus,
+		path string,
+		err error,
+	) *ExecutionReport {
+
+		report.Status = status
+
+		report.Failure = &ExecutionFailure{
+			Path:   path,
+			Reason: err.Error(),
+		}
+
+		return finish()
+	}
+
+	// Verification must finish before any destructive
+	// filesystem operation can begin.
+	emit(ProgressVerifying, "", "")
+
+	if err := ctx.Err(); err != nil {
+		stop(ExecutionCancelled, "", err)
+		return nil, err
+	}
+
+	verification, err := e.dryRunner.Run(
+		ctx,
+		manifest,
+	)
+
+	if err != nil {
+		status := ExecutionStopped
+
+		if ctx.Err() != nil {
+			status = ExecutionCancelled
+		}
+
+		stop(status, "", err)
+
+		return nil, err
+	}
+
+	if err := ctx.Err(); err != nil {
+		stop(ExecutionCancelled, "", err)
+		return nil, err
+	}
+
+	if !verification.AllVerified() {
+		err := fmt.Errorf(
+			"execution blocked: manifest verification failed",
 		)
+
+		stop(ExecutionStopped, "", err)
+
+		return nil, err
+	}
+
+	// Initial running snapshot.
+	emit(ProgressRunning, "", "")
+
+	for _, target := range manifest.targets {
+
+		// Directory identities used during ancestor
+		// verification.
+		directories := make(map[string]Operation)
 
 		for _, operation := range target.operations {
 			if operation.Kind ==
@@ -169,44 +284,64 @@ func (e *Executor) Execute(
 		}
 
 		for _, operation := range target.operations {
+
+			// Never start another operation after
+			// cancellation has been observed.
 			if err := ctx.Err(); err != nil {
-				report.Status = ExecutionCancelled
-
-				report.Failure = &ExecutionFailure{
-					Path:   operation.Path,
-					Reason: err.Error(),
-				}
-
-				return finish(), nil
+				return stop(
+					ExecutionCancelled,
+					operation.Path,
+					err,
+				), nil
 			}
 
+			// Existing deterministic test boundary.
 			if e.beforeOperation != nil {
 				e.beforeOperation(operation)
 			}
 
 			if err := ctx.Err(); err != nil {
-				report.Status = ExecutionCancelled
-
-				report.Failure = &ExecutionFailure{
-					Path:   operation.Path,
-					Reason: err.Error(),
-				}
-
-				return finish(), nil
+				return stop(
+					ExecutionCancelled,
+					operation.Path,
+					err,
+				), nil
 			}
 
+			// Publish the operation about to begin.
+			emit(
+				ProgressRunning,
+				operation.Path,
+				"",
+			)
+
+			// A progress callback may have requested
+			// cancellation.
+			if err := ctx.Err(); err != nil {
+				return stop(
+					ExecutionCancelled,
+					operation.Path,
+					err,
+				), nil
+			}
+
+			// Existing native deletion implementation.
 			marked, err := e.removeOperation(
 				ctx,
 				operation,
 				directories,
 			)
 
+			// A deletion request may have been accepted
+			// even if a subsequent handle close fails.
+			// Preserve that fact in the report.
 			if marked {
 				report.CompletedOperations++
 
 				switch operation.Kind {
 				case OperationRemoveFile:
 					report.FilesMarked++
+
 					report.LogicalBytesMarked +=
 						operation.LogicalBytes
 
@@ -216,18 +351,38 @@ func (e *Executor) Execute(
 			}
 
 			if err != nil {
+				status := ExecutionStopped
+
 				if ctx.Err() != nil {
-					report.Status =
-						ExecutionCancelled
+					status = ExecutionCancelled
 				}
 
-				report.Failure = &ExecutionFailure{
-					Path:   operation.Path,
-					Reason: err.Error(),
-				}
-
-				return finish(), nil
+				return stop(
+					status,
+					operation.Path,
+					err,
+				), nil
 			}
+
+			// Defensive check: a successful operation
+			// must report an accepted deletion request.
+			if !marked {
+				return stop(
+					ExecutionStopped,
+					operation.Path,
+					fmt.Errorf(
+						"deletion operation was not marked",
+					),
+				), nil
+			}
+
+			// Publish updated counters after the
+			// operation has returned.
+			emit(
+				ProgressRunning,
+				operation.Path,
+				"",
+			)
 		}
 	}
 
