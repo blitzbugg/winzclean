@@ -21,7 +21,8 @@ const (
 
 type Authorization struct {
 	manifest *Manifest
-	used     atomic.Bool
+	snapshot *Manifest
+	used     *atomic.Bool
 }
 
 func AuthorizeCleanup(
@@ -36,16 +37,80 @@ func AuthorizeCleanup(
 	}
 
 	if manifest == nil ||
-		manifest.TargetCount() == 0 {
+		manifest.TargetCount() == 0 ||
+		manifest.OperationCount() == 0 {
 
 		return nil, fmt.Errorf(
 			"valid cleanup manifest required",
 		)
 	}
 
+	snapshot := &Manifest{
+		createdAt: manifest.createdAt,
+		targets:   manifest.Targets(),
+	}
+
 	return &Authorization{
 		manifest: manifest,
+		snapshot: snapshot,
+		used:     new(atomic.Bool),
 	}, nil
+}
+
+// consume validates and consumes an authorization.
+//
+// The original manifest must match the authorized
+// snapshot. Successful execution uses the independent
+// snapshot rather than caller-owned manifest state.
+func (a *Authorization) consume(
+	manifest *Manifest,
+) (*Manifest, error) {
+
+	if a == nil ||
+		a.used == nil ||
+		a.snapshot == nil ||
+		manifest == nil ||
+		a.manifest != manifest {
+
+		return nil, fmt.Errorf(
+			"manifest authorization required",
+		)
+	}
+
+	if !a.used.CompareAndSwap(false, true) {
+		return nil, fmt.Errorf(
+			"authorization already used",
+		)
+	}
+
+	// Once consumption succeeds, the authorization
+	// remains used even if subsequent checks fail.
+	snapshot := a.snapshot
+
+	if !snapshot.createdAt.Equal(
+		manifest.createdAt,
+	) ||
+		len(snapshot.targets) != len(manifest.targets) {
+
+		return nil, fmt.Errorf(
+			"authorized manifest changed",
+		)
+	}
+
+	for i, expected := range snapshot.targets {
+		if err := compareTargets(
+			expected,
+			manifest.targets[i],
+		); err != nil {
+
+			return nil, fmt.Errorf(
+				"authorized manifest changed: %w",
+				err,
+			)
+		}
+	}
+
+	return snapshot, nil
 }
 
 type ExecutionFailure struct {
@@ -132,22 +197,14 @@ func (e *Executor) ExecuteWithProgress(
 		)
 	}
 
-	if authorization == nil ||
-		authorization.manifest != manifest {
-
-		return nil, fmt.Errorf(
-			"manifest authorization required",
-		)
+	executionManifest, err := authorization.consume(manifest)
+	if err != nil {
+		return nil, err
 	}
 
-	if !authorization.used.CompareAndSwap(
-		false,
-		true,
-	) {
-		return nil, fmt.Errorf(
-			"authorization already used",
-		)
-	}
+	// All subsequent verification and execution operate
+	// on the independently authorized snapshot.
+	manifest = executionManifest
 
 	startedAt := time.Now()
 
@@ -419,6 +476,7 @@ func (e *Executor) removeOperation(
 		ctx,
 		operation.Path,
 		directories,
+		operation.Identity.VolumeSerial,
 	)
 
 	if err != nil {
@@ -427,8 +485,23 @@ func (e *Executor) removeOperation(
 
 	defer closeHandles(ancestors)
 
-	handle, err := windows.OpenObjectHandle(
-		operation.Path,
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
+	if len(ancestors) == 0 {
+		return false, fmt.Errorf(
+			"missing parent directory handle",
+		)
+	}
+
+	parent := ancestors[len(ancestors)-1]
+
+	// Open the actual deletion target relative to its
+	// immediate parent directory, never by absolute path.
+	handle, err := parent.OpenChild(
+		filepath.Base(operation.Path),
+		isDir,
 		true,
 	)
 
@@ -584,11 +657,24 @@ func lockAncestors(
 	ctx context.Context,
 	path string,
 	directories map[string]Operation,
+	expectedVolumeSerial uint32,
 ) ([]*windows.ObjectHandle, error) {
 
-	path = filepath.Clean(path)
-
+	// Reject non-canonical and non-local operation paths rather
+	// than silently normalizing them before traversal.
 	volume := filepath.VolumeName(path)
+	if len(volume) != 2 ||
+		volume[1] != ':' ||
+		!filepath.IsAbs(path) ||
+		filepath.Clean(path) != path ||
+		len(path) <= 3 ||
+		path[2] != '\\' {
+		return nil, fmt.Errorf(
+			"invalid cleanup operation path: %q",
+			path,
+		)
+	}
+
 	root := volume + `\`
 
 	parent := filepath.Dir(path)
@@ -635,20 +721,29 @@ func lockAncestors(
 		return nil, err
 	}
 
-	var volumeSerial uint32
-
 	for i, current := range paths {
 		if err := ctx.Err(); err != nil {
 			return fail(err)
 		}
 
-		handle, err := windows.OpenObjectHandle(
-			current,
-			false,
-		)
+		var handle *windows.ObjectHandle
+
+		if i == 0 {
+			handle, err = windows.OpenCleanupRoot(current)
+		} else {
+			handle, err = handles[i-1].OpenChild(
+				filepath.Base(current),
+				true,
+				false,
+			)
+		}
 
 		if err != nil {
-			return fail(err)
+			return fail(fmt.Errorf(
+				"unsafe ancestor %q: %w",
+				current,
+				err,
+			))
 		}
 
 		handles = append(handles, handle)
@@ -683,11 +778,8 @@ func lockAncestors(
 			))
 		}
 
-		if i == 0 {
-			volumeSerial =
-				metadata.Identity.VolumeSerial
-		} else if metadata.Identity.VolumeSerial !=
-			volumeSerial {
+		if expectedVolumeSerial != 0 &&
+			metadata.Identity.VolumeSerial != expectedVolumeSerial {
 
 			return fail(fmt.Errorf(
 				"ancestor volume changed: %q",
