@@ -43,6 +43,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		return m, nil
 
+	case cleanupExecutionPollMsg:
+		cmd := m.handleCleanupExecutionPoll(msg)
+		return m, cmd
+
+	case cleanupExecutionFinishedMsg:
+		m.handleCleanupExecutionFinished(msg)
+		m.adjustCleanupOffset()
+		return m, nil
+
 	case scanFinishedMsg:
 		if msg.id != m.scanID ||
 			m.screen != screenScanning {

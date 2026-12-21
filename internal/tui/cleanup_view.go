@@ -29,7 +29,9 @@ func (m model) cleanupVisibleRows() int {
 
 func (m model) cleanupDetailsMode() bool {
 	return m.cleanup.detailsOpen ||
-		m.cleanup.phase == cleanupConfirming
+		m.cleanup.phase == cleanupConfirming ||
+		m.cleanup.phase == cleanupExecuteConfirm ||
+		m.cleanup.phase == cleanupExecutionResult
 }
 
 // Preserve normal Windows paths. Escape unusual,
@@ -65,18 +67,32 @@ func (m model) cleanupReviewLines() []string {
 		add(cleanupDisplayPath(path))
 	}
 
-	if s.phase == cleanupConfirming {
+	if s.phase == cleanupExecutionResult {
+		return m.cleanupExecutionResultLines()
+	}
+
+	if s.phase == cleanupConfirming ||
+		s.phase == cleanupExecuteConfirm {
 		if !s.canConfirm() {
 			add("Confirmation blocked.")
 			add("A fully verified manifest is required.")
+			if s.err != nil {
+				add(cleanupDisplayPath(s.err.Error()))
+			}
 			return lines
 		}
 
 		report := s.dryRun
 
-		add("PROPOSED CLEANUP")
-		add("")
-		add("Future removal would be permanent.")
+		if s.phase == cleanupExecuteConfirm {
+			add("PERMANENT CLEANUP")
+			add("Files will not go to the Recycle Bin.")
+			add("Completed operations cannot be undone.")
+		} else {
+			add("PROPOSED CLEANUP")
+			add("")
+			add("Future removal would be permanent.")
+		}
 
 		add(fmt.Sprintf(
 			"Verified targets: %d",
@@ -136,8 +152,13 @@ func (m model) cleanupReviewLines() []string {
 		}
 
 		add("Logical size is not reclaimed space.")
-		add("Execution is disabled.")
-		add("No files will be deleted.")
+		if s.phase == cleanupExecuteConfirm {
+			add("All targets will be verified again.")
+			add("Type DELETE and press Enter to execute.")
+		} else {
+			add("This is a read-only preview.")
+			add("No files will be deleted.")
+		}
 
 		return lines
 	}
@@ -357,11 +378,30 @@ func (m model) renderCleanupHeader(width int) string {
 
 	case cleanupConfirmed:
 		summary = "Read-only preview completed"
-		details = "Execution disabled"
+		details = "Execution not started"
+
+	case cleanupExecuteConfirm:
+		summary = "Permanent deletion - review paths"
+		details = "No Recycle Bin | Cannot undo"
+
+	case cleanupExecuting:
+		summary = "Phase: " + string(s.executionProgress.Phase)
+		details = "Deletion requests may modify files"
+		if s.executionCancelling {
+			details = "Cancelling - wait for final report"
+		}
+
+	case cleanupExecutionResult:
+		summary = "Status: " + m.cleanupExecutionStatus()
+		details = "Scan again for updated storage"
 	}
 
-	if s.err != nil {
-		details = "Operation failed - p for details"
+	if s.err != nil && s.phase != cleanupExecutionResult {
+		if s.phase == cleanupExecuteConfirm {
+			details = "Execution blocked - review reason"
+		} else {
+			details = "Operation failed - p for details"
+		}
 	}
 
 	return strings.Join([]string{
@@ -410,6 +450,28 @@ func (m model) renderCleanupFooter(width int) string {
 	third := "Read-only | q Quit"
 
 	switch {
+	case s.phase == cleanupExecuting:
+		first = "Esc / Ctrl+C / q Cancel"
+		second = "Wait until execution finishes"
+		third = "Completed actions cannot be undone"
+
+	case s.phase == cleanupExecutionResult:
+		first = m.cleanupReviewPosition()
+		second = "Up/Down PgUp/PgDn Home/End"
+		third = "Enter/Esc Drives | q Quit"
+
+	case s.phase == cleanupExecuteConfirm:
+		first = "Type DELETE: " + s.confirmation + "_"
+		second = "Up/Down PgUp/PgDn Esc Back"
+		switch {
+		case !s.canConfirm():
+			third = "Execution blocked"
+		case !m.cleanupReviewAtEnd():
+			third = "Scroll to end before Enter"
+		default:
+			third = "Enter PERMANENTLY DELETE"
+		}
+
 	case s.phase == cleanupConfirming:
 		first = "Type CLEAN: " + s.confirmation + "_"
 		second = "Up/Down PgUp/PgDn Esc Back"
@@ -460,7 +522,7 @@ func (m model) renderCleanupFooter(width int) string {
 
 		case cleanupConfirmed:
 			first = "Enter Close | Esc Back"
-			second = "No files deleted"
+			second = "d Review permanent deletion"
 		}
 	}
 
@@ -620,6 +682,9 @@ func (m model) renderCleanupBody(width int) []string {
 	}
 
 	switch s.phase {
+	case cleanupExecuting:
+		return m.renderCleanupExecution(width)
+
 	case cleanupPlanning, cleanupVerifying:
 		return []string{
 			m.spinner.View() + " Working...",

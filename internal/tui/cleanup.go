@@ -24,14 +24,18 @@ const (
 	cleanupDryRunReview
 	cleanupConfirming
 	cleanupConfirmed
+	cleanupExecuteConfirm
+	cleanupExecuting
+	cleanupExecutionResult
 )
 
 const cleanupConfirmationPhrase = "CLEAN"
+const cleanupExecutionPhrase = "DELETE"
 
 // cleanupState owns the temporary state of a single
 // cleanup workflow.
 //
-// No execution authorization is stored here.
+// Execution authorization is passed only to its one-shot command.
 type cleanupState struct {
 	active bool
 	phase  cleanupPhase
@@ -49,6 +53,12 @@ type cleanupState struct {
 	dryRun   *cleaner.DryRunReport
 
 	confirmation string
+
+	// Only the mailbox is shared with the asynchronous worker.
+	executionMailbox    *cleanupExecutionMailbox
+	executionProgress   cleaner.ExecutionProgress
+	executionReport     *cleaner.ExecutionReport
+	executionCancelling bool
 
 	requestID uint64
 	cancel    context.CancelFunc
@@ -71,7 +81,8 @@ type cleanupDryRunMsg struct {
 
 func (s *cleanupState) busy() bool {
 	return s.phase == cleanupPlanning ||
-		s.phase == cleanupVerifying
+		s.phase == cleanupVerifying ||
+		s.phase == cleanupExecuting
 }
 
 func (s *cleanupState) selectedCount() int {
@@ -358,6 +369,10 @@ func runCleanupDryRun(
 // openCleanup starts a fresh selection workflow using
 // the current discovery report.
 func (m *model) openCleanup() {
+	if m.cleanup.phase == cleanupExecuting {
+		return
+	}
+
 	if m.opportunityReport == nil ||
 		len(m.opportunityReport.Opportunities) == 0 {
 
@@ -382,6 +397,11 @@ func (m *model) openCleanup() {
 }
 
 func (m *model) closeCleanup() {
+	if m.cleanup.phase == cleanupExecuting {
+		m.requestCleanupExecutionCancel()
+		return
+	}
+
 	m.cleanup.cancelPending()
 
 	id := m.cleanup.requestID
@@ -571,6 +591,17 @@ func (m *model) cleanupBack() {
 	case cleanupConfirmed:
 		s.confirmation = ""
 		s.phase = cleanupDryRunReview
+
+	case cleanupExecuteConfirm:
+		s.confirmation = ""
+		s.phase = cleanupConfirmed
+
+	case cleanupExecuting:
+		m.requestCleanupExecutionCancel()
+		return
+
+	case cleanupExecutionResult:
+		return
 	}
 
 	s.err = nil
@@ -645,6 +676,13 @@ func (m *model) updateCleanupConfirmation(
 		m.cleanupBack()
 
 	case tea.KeyEnter:
+		if s.phase == cleanupExecuteConfirm {
+			if msg.Alt {
+				return nil
+			}
+			return m.startCleanupExecution()
+		}
+
 		if s.confirmationValid() &&
 			m.cleanupReviewAtEnd() {
 
@@ -669,9 +707,13 @@ func (m *model) updateCleanupConfirmation(
 
 	case tea.KeyRunes:
 		value := s.confirmation + string(msg.Runes)
+		limit := len(cleanupConfirmationPhrase)
+		if s.phase == cleanupExecuteConfirm {
+			limit = len(cleanupExecutionPhrase)
+		}
 
 		if msg.Alt ||
-			len(value) > len(cleanupConfirmationPhrase) {
+			len(value) > limit {
 
 			s.confirmation = ""
 			return nil
@@ -706,6 +748,20 @@ func (m *model) updateCleanup(
 		m.adjustCleanupOffset()
 	}()
 
+	// Execution may not be abandoned: cancellation waits for the
+	// authoritative final report, including any completed operations.
+	if s.phase == cleanupExecuting {
+		switch msg.String() {
+		case "esc", "ctrl+c", "q":
+			m.requestCleanupExecutionCancel()
+		}
+		return nil
+	}
+
+	if s.phase == cleanupExecutionResult {
+		return m.updateCleanupExecutionResult(msg)
+	}
+
 	if msg.Type == tea.KeyCtrlC {
 		if s.busy() {
 			m.cleanupBack()
@@ -716,7 +772,8 @@ func (m *model) updateCleanup(
 		return nil
 	}
 
-	if s.phase == cleanupConfirming {
+	if s.phase == cleanupConfirming ||
+		s.phase == cleanupExecuteConfirm {
 		if m.scrollCleanupReview(msg) {
 			return nil
 		}
@@ -771,6 +828,12 @@ func (m *model) updateCleanup(
 
 	case "pgdown", "ctrl+d":
 		s.cursor += m.cleanupVisibleRows()
+
+	case "d":
+		if s.phase == cleanupConfirmed && s.canConfirm() {
+			s.confirmation = ""
+			s.phase = cleanupExecuteConfirm
+		}
 
 	case "p":
 		if m.cleanupItemCount() > 0 ||
@@ -833,6 +896,15 @@ func cleanupPhaseLabel(phase cleanupPhase) string {
 
 	case cleanupConfirmed:
 		return "Confirmation acknowledged"
+
+	case cleanupExecuteConfirm:
+		return "Confirm permanent deletion"
+
+	case cleanupExecuting:
+		return "Cleanup in progress"
+
+	case cleanupExecutionResult:
+		return "Cleanup outcome"
 
 	default:
 		return "Cleanup"
