@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
@@ -63,6 +65,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if msg.err != nil {
 			m.err = msg.err
+			return m, nil
+		}
+
+		if msg.result == nil {
+			m.err = fmt.Errorf("scan returned no result")
 			return m, nil
 		}
 
@@ -194,6 +201,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.cancelNavigationScan()
 			}
 
+			// Retry the exact failed path, without pushing another
+			// history frame or starting a second active scan.
+			if key.Matches(msg, keys.Refresh) &&
+				m.err != nil && m.scanPath != "" {
+				return m.startPathScan(m.scanPath)
+			}
+
 		case screenExplorer:
 			return m.updateExplorer(msg)
 		}
@@ -230,12 +244,30 @@ func (m model) updateDrives(
 			m.cursor++
 		}
 
+	case key.Matches(msg, keys.Home):
+		m.cursor = 0
+
+	case key.Matches(msg, keys.End):
+		m.cursor = len(m.drives) - 1
+
+	case key.Matches(msg, keys.PageUp):
+		m.cursor -= m.visibleRows()
+
+	case key.Matches(msg, keys.PageDown):
+		m.cursor += m.visibleRows()
+
 	case key.Matches(msg, keys.Enter):
 		if !m.loading &&
 			m.err == nil &&
-			len(m.drives) > 0 {
+			m.cursor >= 0 &&
+			m.cursor < len(m.drives) {
 
 			drive := m.drives[m.cursor]
+			if drive.Error != "" {
+				// Keep the list visible so another drive can be
+				// selected or the available drives refreshed.
+				return m, nil
+			}
 			m.selected = &drive
 
 			return m.startScan()
@@ -249,6 +281,8 @@ func (m model) updateDrives(
 
 func (m *model) adjustOffset() {
 	rows := m.visibleRows()
+
+	m.cursor = max(0, min(m.cursor, len(m.drives)-1))
 
 	if m.cursor < m.offset {
 		m.offset = m.cursor

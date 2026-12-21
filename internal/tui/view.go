@@ -81,7 +81,7 @@ func (m model) viewDrives() string {
 
 	if m.err != nil {
 		b.WriteString(errorStyle.Render(
-			"Failed to detect drives: " + m.err.Error(),
+			truncateText("Failed to detect drives: "+m.err.Error(), max(1, m.width-4)),
 		))
 		b.WriteString("\n\n")
 		b.WriteString(footerStyle.Render(
@@ -132,19 +132,22 @@ func (m model) viewDrives() string {
 
 	b.WriteString("\n")
 
-	b.WriteString(footerStyle.Render(
-		"↑/↓ Navigate  Enter Select  r Refresh  q Quit",
-	))
+	controls := "↑/↓ Navigate  Enter Select  r Refresh  q Quit"
+	if m.width < 60 {
+		controls = "↑↓ Move Enter Open r Refresh q Quit"
+	}
+	if m.cursor >= 0 && m.cursor < len(m.drives) &&
+		m.drives[m.cursor].Error != "" {
+		controls = "Unavailable | r Refresh | q Quit"
+	}
+	b.WriteString(footerStyle.Render(truncateText(controls, max(1, m.width-4))))
 
 	return b.String()
 }
 
-func (m model) renderDrive(
-	drive windows.Drive,
-	selected bool,
-) string {
-	width := min(m.width-8, 76)
-
+func (m model) renderDrive(drive windows.Drive, selected bool) string {
+	width := max(1, min(m.width-8, 76))
+	contentWidth := max(1, width-2)
 	style := normalStyle
 	prefix := "  "
 
@@ -158,63 +161,79 @@ func (m model) renderDrive(
 		label = "Local Disk"
 	}
 
-	label = strings.ReplaceAll(label, "\n", " ")
-	label = strings.ReplaceAll(label, "\r", " ")
+	header := truncateText(prefix+drive.Path+"  "+label+"  "+drive.FileSystem, contentWidth)
+	heading := accentStyle.Render(header)
 
-	header := lipgloss.NewStyle().
-		MaxWidth(width).
-		Render(
-			accentStyle.Render(prefix+drive.Path) +
-				"  " +
-				textStyle.Render(label) +
-				"  " +
-				mutedStyle.Render(drive.FileSystem),
-		)
-
-	if drive.TotalBytes == 0 {
+	if drive.Error != "" {
 		return style.Width(width).Render(
-			header + "\n" +
-				warningStyle.Render("Capacity unavailable") +
-				"\n",
+			heading + "\n" +
+				warningStyle.Render("Unavailable") + "\n" +
+				mutedStyle.Render(truncateText(drive.Error, contentWidth)),
 		)
 	}
 
-	percent := float64(drive.UsedBytes) /
-		float64(drive.TotalBytes) * 100
+	if drive.TotalBytes == 0 {
+		return style.Width(width).Render(
+			heading + "\n" + warningStyle.Render("Capacity unavailable") + "\n",
+		)
+	}
 
-	bar := usageBar(percent, max(10, width-9))
-
-	details := fmt.Sprintf(
-		"%s free / %s total",
-		formatBytes(drive.FreeBytes),
-		formatBytes(drive.TotalBytes),
-	)
+	percent := float64(drive.UsedBytes) / float64(drive.TotalBytes) * 100
+	percent = max(0, min(100, percent))
+	bar := usageBar(percent, max(1, contentWidth-8))
+	details := fmt.Sprintf("%s free / %s total",
+		formatBytes(drive.FreeBytes), formatBytes(drive.TotalBytes))
 
 	return style.Width(width).Render(
-		header + "\n" +
+		heading + "\n" +
 			bar + fmt.Sprintf(" %.0f%%", percent) + "\n" +
-			mutedStyle.Render(details),
+			mutedStyle.Render(truncateText(details, contentWidth)),
 	)
 }
 
 func (m model) viewScanning() string {
-	if m.selected == nil {
+	if m.selected == nil && m.scanPath == "" {
 		return "No drive selected."
 	}
 
 	if m.err != nil {
-		return lipgloss.JoinVertical(
-			lipgloss.Left,
-			titleStyle.Render("WINZCLEAN"),
-			"",
+		// Wrap and bound diagnostics so the recovery controls remain on
+		// screen, even with a long Windows path or a compact terminal.
+		width := max(1, m.width-4)
+		reason := strings.Split(wrapIntelligenceText(m.err.Error(), width), "\n")
+		maxReasonRows := max(1, m.height-2-7)
+		if len(reason) > maxReasonRows {
+			reason = append(reason[:maxReasonRows-1], "Additional details truncated.")
+		}
+		lines := []string{
+			titleStyle.Render("WINZCLEAN"), "",
 			errorStyle.Render("Scan failed"),
-			textStyle.Render(m.err.Error()),
-			"",
-			footerStyle.Render("Esc Back   q Quit"),
-		)
+			textStyle.Render(truncateText(m.scanPath, width)), "",
+		}
+		lines = append(lines, reason...)
+		lines = append(lines, "", mutedStyle.Render("r Retry | Esc Back | q Quit"))
+		return strings.Join(lines, "\n")
 	}
 
 	elapsed := time.Since(m.scanStarted)
+
+	// Keep the spinner and cancel controls visible at 40x18.
+	if m.height < 24 || m.width < 60 {
+		width := max(1, m.width-4)
+		content := strings.Join([]string{
+			titleStyle.Render("WINZCLEAN"),
+			"",
+			truncateText("Analyzing "+m.scanPath, width),
+			"",
+			m.spinner.View() + accentStyle.Render(" Scanning filesystem..."),
+			formatElapsed(elapsed),
+			fmt.Sprintf("%d concurrent workers", m.scanWorkers),
+			"",
+			successStyle.Render("Read-only operation"),
+			mutedStyle.Render("Esc Cancel scan | q Quit"),
+		}, "\n")
+		return lipgloss.Place(width, max(1, m.height-2), lipgloss.Center, lipgloss.Center, content)
+	}
 
 	content := lipgloss.JoinVertical(
 		lipgloss.Center,
