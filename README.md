@@ -3,11 +3,14 @@
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D4?logo=windows)
 ![Language](https://img.shields.io/badge/language-Go-00ADD8?logo=go)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Status](https://img.shields.io/badge/status-active%20development-orange)
+![Status](https://img.shields.io/badge/status-alpha-orange)
+[![Windows CI](https://github.com/blitzbugg/winzclean/actions/workflows/ci.yml/badge.svg)](https://github.com/blitzbugg/winzclean/actions/workflows/ci.yml)
 
 A fast, lightweight, open-source disk space analyser and terminal-based storage management utility built exclusively for Windows.
 
 WinzClean helps you understand where your storage is being consumed without leaving your terminal.
+
+> **Alpha software:** scanning and cleanup previews are read-only, but confirmed cleanup permanently deletes eligible files and directories. There is no undo. Start with the scanner, and test cleanup only on disposable data. See [Current Limitations](#current-limitations) and the [security policy](SECURITY.md).
 
 ## Why WinzClean?
 
@@ -31,7 +34,6 @@ Manually inspecting directories, calculating their sizes and identifying unneces
 - Coloured terminal output
 - Offline operation
 - No telemetry or external services
-
 - Interactive drive selection, cached directory navigation, search and sorting
 - Storage classification, Windows protection rules and cleanup opportunity discovery
 - Read-only cleanup planning, manifest creation and dry-run verification
@@ -72,19 +74,53 @@ These are development benchmarks, not guaranteed performance figures. Results ma
 
 ## Installation
 
-WinzClean is currently under active development.
+### Portable Windows AMD64 release
 
-Prebuilt binaries will be available through GitHub Releases once the initial public version is ready.
+The initial alpha version is **v0.1.0-alpha.1**. Download the ZIP and its matching SHA-256 file from [GitHub Releases](https://github.com/blitzbugg/winzclean/releases). If no release is listed yet, use the source-build instructions below.
+
+The prebuilt package targets 64-bit x86 Windows (AMD64, including compatible Intel processors). No Go installation or C compiler is required for the prebuilt executable. Native ARM64 and 32-bit builds are not distributed. Compatibility across all Windows versions and filesystem configurations has not been established.
+
+Expected release assets:
+
+- `winzclean-v0.1.0-alpha.1-windows-amd64.zip`
+- `winzclean-v0.1.0-alpha.1-windows-amd64.zip.sha256`
+
+Both files must come from the same release. In PowerShell, navigate to the download directory and verify the archive before extracting:
+
+```powershell
+$zip = ".\winzclean-v0.1.0-alpha.1-windows-amd64.zip"
+$actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+$expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
+
+if ($expected -notmatch '^[0-9a-fA-F]{64}$' -or $actual -ne $expected) {
+    throw "Checksum verification failed. Do not extract or run this archive."
+}
+
+"Checksum verified"
+```
+
+The checksum detects a mismatch with the published archive digest; it is not a digital signature or proof of publisher identity. The alpha executable is not code-signed. Download only from the official repository and follow Windows security prompts; do not disable system security protections.
+
+Extract into a new directory and check the executable:
+
+```powershell
+Expand-Archive -LiteralPath $zip -DestinationPath .\winzclean-alpha
+Set-Location .\winzclean-alpha
+.\winzclean.exe --version
+.\winzclean.exe --help
+```
+
+The archive contains the executable, this README, the MIT license and dependency license notices. There is no installer. To uninstall, close WinzClean and remove the extracted program directory you created.
 
 ### Build from source
 
 #### Prerequisites
 
 - Windows
-- Go
+- Go 1.26.0 (or a compatible newer Go toolchain)
 - Git
 
-Use a Go version compatible with the project's `go.mod`.
+The repository's `go.mod` is the authoritative toolchain requirement.
 
 ```powershell
 git clone https://github.com/blitzbugg/winzclean.git
@@ -107,7 +143,7 @@ Verify the installation:
 .\winzclean.exe
 ```
 
-Select a drive, navigate into directories, inspect storage intelligence with `i` and discover cleanup opportunities with `c`.
+Select a drive, navigate into directories, inspect storage intelligence with `i` and discover cleanup opportunities with `c`. The explorer and scanner are read-only unless you explicitly enter and authorize the separate cleanup workflow.
 
 ### Controlled cleanup
 
@@ -265,11 +301,16 @@ winzclean/
 │   ├── cli/         # Command-line entry points
 │   ├── scanner/     # Concurrent storage scanning
 │   ├── tui/         # Interactive explorer and cleanup workflow
+│   ├── version/     # Shared CLI and TUI build version
 │   └── windows/     # Native Windows filesystem and drive operations
+├── scripts/         # Windows distribution packaging
+├── .github/workflows/ # Windows CI and manual packaging
 ├── .gitignore
 ├── go.mod
 ├── go.sum
 ├── LICENSE
+├── CHANGELOG.md
+├── SECURITY.md
 └── README.md
 ```
 
@@ -293,7 +334,7 @@ winzclean/
 - [x] Cache and temporary file identification
 - [x] Safe cleanup engine
 - [x] Cleanup preview and confirmation
-- [ ] Automated release builds
+- [x] Windows CI and manual, versioned distribution builds
 - [ ] Windows Package Manager distribution
 
 ## Design Principles
@@ -307,7 +348,8 @@ winzclean/
 
 ## Current Limitations
 
-- Only Windows is supported.
+- Only Windows is supported. The initial prebuilt package targets AMD64; native ARM64 and 32-bit builds are not distributed.
+- This is early alpha software, not a production-grade data recovery or system maintenance utility.
 - Reported file sizes represent logical sizes, not physical disk allocation.
 - Hard-linked files may be counted more than once.
 - Reparse points are intentionally excluded.
@@ -349,14 +391,22 @@ go build -o winzclean.exe ./cmd/winzclean
 Run race-detection regression tests on a supported Windows Go toolchain with a compatible 64-bit C compiler available:
 
 ```powershell
-go test -race -count=5 ./...
+go test -race -p 1 -count=5 ./...
 ```
+
+To create a versioned Windows AMD64 package locally, run:
+
+```powershell
+.\scripts\package-windows.ps1 -Version v0.1.0-alpha.1
+```
+
+The packaging script runs regression tests, builds and smoke-tests the executable using a disposable scan fixture, collects dependency notices and produces a ZIP and checksum under `dist/`. Existing distribution files are not overwritten. For a new build of the same version, supply a new `-OutputDirectory` or use a clean checkout. The manual **Package Windows AMD64** workflow on the main branch builds the same distribution; it does not publish a release. Windows CI also runs the race detector using a compatible x64 compiler.
 
 Cleanup safety tests use isolated temporary directories. For manual end-to-end verification, create fresh disposable test folders containing synthetic data. Do not test destructive execution against personal documents, production dependencies or system directories.
 
 ## Contributing
 
-Contributions, bug reports and suggestions are welcome.
+Contributions, bug reports and suggestions are welcome. Check the [changelog](CHANGELOG.md) for release highlights. Report ordinary bugs through [GitHub Issues](https://github.com/blitzbugg/winzclean/issues); follow the [security policy](SECURITY.md) for potential vulnerabilities. Redact personal paths and sensitive data from public reports.
 
 1. Fork the repository.
 2. Create a feature branch.
