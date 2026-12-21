@@ -32,7 +32,12 @@ Manually inspecting directories, calculating their sizes and identifying unneces
 - Offline operation
 - No telemetry or external services
 
-WinzClean currently operates in read-only mode. It does not delete or modify files.
+- Interactive drive selection, cached directory navigation, search and sorting
+- Storage classification, Windows protection rules and cleanup opportunity discovery
+- Read-only cleanup planning, manifest creation and dry-run verification
+- Explicitly authorized Windows-native cleanup with progress and cancellation
+
+Scanning, browsing, planning and dry-run verification are read-only. Cleanup execution is a separate, explicitly confirmed operation. This project is still under active development; test the cleanup workflow on disposable files before relying on it for important data.
 
 ## Performance
 
@@ -95,6 +100,29 @@ Verify the installation:
 ```
 
 ## Usage
+
+### Interactive storage explorer
+
+```powershell
+.\winzclean.exe
+```
+
+Select a drive, navigate into directories, inspect storage intelligence with `i` and discover cleanup opportunities with `c`.
+
+### Controlled cleanup
+
+From a scanned directory:
+
+1. Press `c` to inspect cleanup opportunities, then `b` to open cleanup selection.
+2. Select individual targets with Space, or use `a` to select all and `x` to clear the selection.
+3. Press Enter to build a read-only cleanup plan. Review the validation results, then press Enter to generate and verify a manifest.
+4. Review the verified targets. Enter the preview, review the full paths, scroll to the end, type `CLEAN`, and press Enter. This acknowledgment does not delete anything.
+5. To proceed with permanent deletion, press `d`, review the full paths and size information again, scroll to the end, type `DELETE`, and press Enter.
+6. During execution, Esc, Ctrl+C or `q` requests cancellation. Wait for the final report. Returning from the report requires a fresh drive scan.
+
+**Warning:** Direct cleanup is permanent and does not move files to the Recycle Bin. Cancellation cannot undo an operation that has already been accepted. Always review the exact paths, and keep backups of important or irreplaceable data.
+
+Direct cleanup is currently limited to eligible, independently validated `node_modules` and `__pycache__` directories on fixed local NTFS drives. A recognized folder name does not guarantee that its contents are disposable. Other discovered opportunities may be recommendation-only; WinzClean does not automatically invoke package managers, browser cleanup tools or Windows maintenance utilities.
 
 ### List available drives
 
@@ -175,7 +203,7 @@ No files modified.
 
 ## Architecture
 
-WinzClean keeps filesystem scanning independent of its user interface.
+WinzClean keeps filesystem scanning independent of its user interface. The cleanup workflow uses the scanner and storage intelligence for discovery, then a separate native validation and execution pipeline.
 
 ```mermaid
 flowchart TD
@@ -195,6 +223,24 @@ flowchart TD
     Coordinator -->|Aggregated results| Scanner
 ```
 
+The cleanup path is independent of scan traversal:
+
+```mermaid
+flowchart TD
+    TUI["Interactive TUI"] --> INT["Storage intelligence"]
+    INT --> PLAN["Cleanup planner"]
+    PLAN --> VAL["Native validation"]
+    VAL --> MAN["Operation manifest"]
+    MAN --> DRY["Read-only dry run"]
+    DRY --> CONF["Explicit confirmation"]
+    CONF --> EXEC["Authorized executor"]
+    EXEC --> REVAL["Revalidate manifest"]
+    REVAL --> REL["Handle-relative NTFS operations"]
+    REL --> REPORT["Progress and final report"]
+```
+
+The executor consumes a single-use authorization, verifies the authorized manifest again, and opens deletion targets relative to held directory handles. It checks filesystem identity, type, attributes and other metadata before requesting deletion. Junctions, reparse points and multiple hard links are rejected by the cleanup safety checks.
+
 ## Technology Stack
 
 | Technology | Purpose |
@@ -205,7 +251,7 @@ flowchart TD
 | golang.org/x/sys/windows | Native Windows API integration |
 | Goroutines and channels | Concurrent filesystem scanning |
 
-Bubble Tea is planned for the interactive terminal interface.
+Bubble Tea powers the interactive terminal interface.
 
 ## Project Structure
 
@@ -213,19 +259,13 @@ Bubble Tea is planned for the interactive terminal interface.
 winzclean/
 ├── cmd/
 │   └── winzclean/
-│       └── main.go
 ├── internal/
-│   ├── cli/
-│   │   ├── root.go
-│   │   ├── drives.go
-│   │   └── scan.go
-│   ├── scanner/
-│   │   ├── types.go
-│   │   ├── scanner.go
-│   │   └── scanner_test.go
-│   └── windows/
-│       ├── drives.go
-│       └── filesystem.go
+│   ├── analyzer/    # Classification, protection and discovery
+│   ├── cleaner/     # Planning, manifests, verification and execution
+│   ├── cli/         # Command-line entry points
+│   ├── scanner/     # Concurrent storage scanning
+│   ├── tui/         # Interactive explorer and cleanup workflow
+│   └── windows/     # Native Windows filesystem and drive operations
 ├── .gitignore
 ├── go.mod
 ├── go.sum
@@ -243,15 +283,16 @@ winzclean/
 - [x] Concurrent scanning engine
 - [x] Configurable worker count
 - [x] Scan cancellation
-- [ ] Interactive terminal interface
-- [ ] Interactive drive selection
-- [ ] Real-time scanning progress
-- [ ] Directory exploration without rescanning
+- [x] Interactive terminal interface
+- [x] Interactive drive selection
+- [x] Scan activity and elapsed time
+- [x] Cleanup execution progress and cancellation
+- [x] Directory exploration without rescanning
 - [ ] Large file discovery
-- [ ] Storage categorisation
-- [ ] Cache and temporary file identification
-- [ ] Safe cleanup engine
-- [ ] Cleanup preview and confirmation
+- [x] Storage categorisation
+- [x] Cache and temporary file identification
+- [x] Safe cleanup engine
+- [x] Cleanup preview and confirmation
 - [ ] Automated release builds
 - [ ] Windows Package Manager distribution
 
@@ -273,7 +314,11 @@ winzclean/
 - Restricted directories may produce incomplete scan results.
 - Filesystem changes during scanning may affect results.
 - Long-path handling and additional Windows edge cases require further validation.
-- Cleanup functionality is not yet implemented.
+- Direct cleanup is restricted to eligible local NTFS targets and the currently supported rules; there is no arbitrary-path deletion command.
+- Cleanup uses filesystem identity and metadata comparisons, not content hashing. Files may change during or between inspection and execution; no safety guarantee against every possible filesystem race is made.
+- Cleanup is not transactional. Cancellation or an error can leave a partially completed cleanup.
+- Logical bytes marked and completed deletion requests are not a measurement of physically reclaimed disk space.
+- Direct cleanup is permanent; WinzClean does not provide a recovery or undo function. Application-managed and system-managed cleanup recommendations are informational only.
 
 ## Development
 
@@ -300,6 +345,14 @@ Build the application:
 ```powershell
 go build -o winzclean.exe ./cmd/winzclean
 ```
+
+Run race-detection regression tests on a supported Windows Go toolchain with a compatible 64-bit C compiler available:
+
+```powershell
+go test -race -count=5 ./...
+```
+
+Cleanup safety tests use isolated temporary directories. For manual end-to-end verification, create fresh disposable test folders containing synthetic data. Do not test destructive execution against personal documents, production dependencies or system directories.
 
 ## Contributing
 
