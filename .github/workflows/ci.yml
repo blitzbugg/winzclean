@@ -1,0 +1,148 @@
+name: Windows CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-ci:
+    name: Windows AMD64 checks
+    runs-on: windows-2025
+    timeout-minutes: 25
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Show Go environment
+        run: |
+          go version
+          go env GOOS GOARCH
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Download and verify modules
+        run: |
+          go mod download
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go mod verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check Go formatting
+        run: |
+          go fmt ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) {
+            throw "Formatting check failed. Run go fmt ./... and commit the changes."
+          }
+
+      - name: Static analysis
+        run: go vet ./...
+
+      - name: Run regression tests
+        run: go test -count=1 ./...
+
+      - name: Build Windows executable
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP "winzclean.exe"
+          go build -trimpath -o $exe ./cmd/winzclean
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Smoke-test executable (read-only)
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP "winzclean.exe"
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $fixture = Join-Path $env:RUNNER_TEMP ("winzclean-ci-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          $file = Join-Path $fixture "keep.bin"
+          [IO.File]::WriteAllBytes($file, [byte[]]::new(1024))
+          $hashBefore = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+
+          $output = & $exe scan $fixture --workers 1 --limit 0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output | Write-Output
+
+          if (($output -join "`n") -notmatch "1\.00 KiB \(logical\)") {
+            throw "Smoke scan did not report the expected logical size."
+          }
+          if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+            throw "Smoke scan removed the fixture."
+          }
+          $hashAfter = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+          if ($hashBefore -ne $hashAfter) {
+            throw "Smoke scan modified the fixture."
+          }
+
+      - name: Install UCRT64 compiler for race detection
+        uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Configure race-test compiler
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $bin = Join-Path $env:MSYS2_LOCATION "ucrt64\bin"
+          $gcc = Join-Path $bin "gcc.exe"
+          $gxx = Join-Path $bin "g++.exe"
+
+          if (-not (Test-Path -LiteralPath $gcc -PathType Leaf)) {
+            throw "UCRT64 GCC not found at $gcc"
+          }
+
+          # Ensure this shell and subsequent steps use the same toolchain.
+          $env:Path = "$bin;$env:Path"
+          $bin >> $env:GITHUB_PATH
+          "CC=$gcc" >> $env:GITHUB_ENV
+          "CXX=$gxx" >> $env:GITHUB_ENV
+
+          $target = & $gcc -dumpmachine
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($target -ne "x86_64-w64-mingw32") {
+            throw "Unexpected GCC target: $target"
+          }
+          Write-Host "GCC target: $target"
+
+          $library = & $gcc --print-file-name=libsynchronization.a
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($library -eq "libsynchronization.a" -or -not (Test-Path -LiteralPath $library -PathType Leaf)) {
+            throw "MinGW-w64 synchronization library not found."
+          }
+          Write-Host "Synchronization library: $library"
+
+      - name: Race detection (five runs, serialized package builds)
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          go env CC CXX CGO_ENABLED
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -race -p 1 -count=5 ./...
