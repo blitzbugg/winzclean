@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/blitzbugg/winzclean/internal/scanner"
+	"github.com/blitzbugg/winzclean/internal/version"
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -33,7 +34,7 @@ func (m model) renderExplorerHeader(width int) string {
 
 	heading := titleStyle.Render("WINZCLEAN") +
 		"  " +
-		mutedStyle.Render("v0.1.0-dev")
+		mutedStyle.Render("v"+version.Current)
 
 	path := truncateText(
 		safeTerminalText(result.Path),

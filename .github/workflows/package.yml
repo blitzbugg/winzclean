@@ -1,0 +1,60 @@
+name: Package Windows AMD64
+
+"on":
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Distribution version (e.g. v0.1.0-alpha.1)"
+        required: true
+        type: string
+        default: v0.1.0-alpha.1
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build and verify Windows distribution
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 20
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Download and verify modules
+        run: |
+          go mod download
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go mod verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package and smoke-test executable
+        env:
+          WINZCLEAN_VERSION: ${{ inputs.version }}
+        run: |
+          .\scripts\package-windows.ps1 -Version $env:WINZCLEAN_VERSION -OutputDirectory dist
+
+      - name: Upload distribution
+        uses: actions/upload-artifact@v7
+        with:
+          name: winzclean-${{ inputs.version }}-windows-amd64
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

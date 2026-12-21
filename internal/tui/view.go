@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/blitzbugg/winzclean/internal/version"
 	"github.com/blitzbugg/winzclean/internal/windows"
 	"github.com/charmbracelet/lipgloss"
 	"time"
@@ -62,7 +63,7 @@ func (m model) viewDrives() string {
 
 	b.WriteString(titleStyle.Render("WINZCLEAN"))
 	b.WriteString("  ")
-	b.WriteString(mutedStyle.Render("v0.1.0-dev"))
+	b.WriteString(mutedStyle.Render("v" + version.Current))
 	b.WriteString("\n")
 
 	b.WriteString(subtitleStyle.Render(
